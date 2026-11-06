@@ -25,6 +25,7 @@ constexpr uint8_t MENU_DIR_COLOUR = COL::BRIGHT_BLACK_CYAN;
 static uint8_t rowBaseColourCache[SCREEN_TEXT_ROWS]; 
 
 FatFile* Menu::handleMenu() {
+ // invalidateCache();
   SdCardSupport::syncRootToDepth();    // Re-synchronize the menu
   Utils::clearScreen(MENU_TEXT_COLOUR);
   uint16_t totalFiles = scanFolder();
@@ -67,6 +68,7 @@ FatFile* Menu::handleMenu() {
    //   startFileIndex   = 0;
       buttonHeld       = false;
       buttonDelay      = MAX_REPEAT_KEY_DELAY;
+    //  invalidateCache();
       SdCardSupport::syncRootToDepth();        // re-anchor root on the new card
       Utils::clearScreen(MENU_TEXT_COLOUR);
       totalFiles = scanFolder(true);           // re-count
@@ -82,6 +84,7 @@ FatFile* Menu::handleMenu() {
           SdCardSupport::menuPathDepth--;
           uint16_t exitedFolderIndex = SdCardSupport::menuPathHistory[SdCardSupport::menuPathDepth];
           
+          //invalidateCache();
           SdCardSupport::syncRootToDepth();
           totalFiles = scanFolder(false);  
           
@@ -98,6 +101,7 @@ FatFile* Menu::handleMenu() {
           if (SdCardSupport::menuPathDepth < FOLDER_NAV_DEPTH) { 
             SdCardSupport::menuPathHistory[SdCardSupport::menuPathDepth] = selectedIndex;
             SdCardSupport::menuPathDepth++;
+            //invalidateCache();
             SdCardSupport::syncRootToDepth();
             totalFiles = scanFolder(true);  // new subfolder
           } else {
@@ -138,7 +142,8 @@ FatFile* Menu::handleMenu() {
 
 void Menu::drawFileList() {
     FatFile& root = SdCardSupport::getRoot();
-    root.rewind();
+    //root.rewind();
+    root.seekSet(0UL);
 
     uint8_t  hi = 0x40;
     uint8_t  lo = 0x00;
@@ -146,8 +151,7 @@ void Menu::drawFileList() {
 
     uint16_t mark = BufferManager::getMark();
     char* textBuffer = (char*)BufferManager::allocate(ZX_FILENAME_MAX_DISPLAY_LEN + 1);
-    uint16_t filesSkipped = 0;
-
+  
     // Packet buffer (4-byte header + font payload)
     uint8_t *workingArea = BufferManager::allocate(4 + 224);
 
@@ -172,18 +176,22 @@ void Menu::drawFileList() {
         ++row;
     }
 
+
     uint16_t actualFilesToSkip = startFileIndex;
     if (inSubFolder && startFileIndex > 0) { 
         --actualFilesToSkip; 
     }
-
+    
     FatFile& file = SdCardSupport::getFile();
-
-    while (row < SCREEN_TEXT_ROWS && file.openNext(&root, O_RDONLY)) {
+   // uint16_t filesSkipped = 0;  
+    //while (row < SCREEN_TEXT_ROWS && file.openNext(&root, O_RDONLY)) {
+    while (file.openNext(&root, O_RDONLY)) {
         if (!file.isHidden()) {
-            if (filesSkipped < actualFilesToSkip) {
-                ++filesSkipped;
-            } else {
+          // if (filesSkipped < actualFilesToSkip) {
+          //      ++filesSkipped;
+            if (actualFilesToSkip>0) {
+              actualFilesToSkip--;
+            } else if (row < SCREEN_TEXT_ROWS) {
                 const bool isDirectory = file.isDir();
                 const uint8_t colour = isDirectory ? MENU_DIR_COLOUR : MENU_TEXT_COLOUR;
                 rowBaseColourCache[row] = colour;

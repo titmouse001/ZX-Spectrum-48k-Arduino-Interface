@@ -49,7 +49,8 @@ private:
 
   static void drawHighlightBar();
   static void  goPage(bool forward, uint8_t row, uint16_t total);
+  //static void invalidateCache();
 
-};
+  };
 
 #endif
