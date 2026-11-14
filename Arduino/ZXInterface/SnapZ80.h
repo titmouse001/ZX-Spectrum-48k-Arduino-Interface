@@ -3,8 +3,10 @@
 
 #include <stdint.h>
 #include "Constants.h"
-#include "src/fatlib/SdFat.h"
-#include "utils.h"
+//#include "src/fatlib/SdFat.h"
+//#include "utils.h"
+struct Z80Registers;
+class FatFile;
 
 //-----------------------------------------
 // .Z80 FILE FORMAT - EXTENDED HEADERS ver2/3

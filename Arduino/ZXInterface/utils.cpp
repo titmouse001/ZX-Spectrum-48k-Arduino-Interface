@@ -343,8 +343,7 @@ void Utils::stockRomBoot_Blocking() {
   delayMicroseconds(12);  // fudge wait this for now - give PC time to end up at 0x0000
   Z80Bus::setStockRom();
 
-  // Above, would be better to run something in Z80's ram to wait then do the 0x0000 jmp.
-
+  
   while (true) {
     // // Allow the user to return back to the game loader screen.
     // if (Utils::readJoystick() & INPUT_SELECT) {

@@ -2,6 +2,7 @@
 #define SMALLFONT_H
 
 #include <stdint.h>
+#include "WString.h" // __FlashStringHelper
 
 namespace RenderFont {
     

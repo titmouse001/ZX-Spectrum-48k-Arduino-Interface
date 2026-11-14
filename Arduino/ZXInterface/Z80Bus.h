@@ -2,10 +2,14 @@
 #define Z80BUS_H
 
 #include <stdint.h>
-#include "src/fatlib/SdFat.h"
-#include "digitalWriteFast.h"
-#include "pin.h"
-#include "utils.h"
+//#include "src/fatlib/SdFat.h"
+//#include "digitalWriteFast.h"
+//#include "pin.h"
+//#include "utils.h"
+
+
+struct Z80Registers;
+class FatFile;
 
 namespace Z80Bus {
 

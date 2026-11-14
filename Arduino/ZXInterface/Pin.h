@@ -2,6 +2,7 @@
 #define PINS_H
 
 #include <stdint.h>
+#include <Pins_Arduino.h>
 
 /* ====================================================
  * Pin Assignments: Arduino Nano to Z80 + Peripherals

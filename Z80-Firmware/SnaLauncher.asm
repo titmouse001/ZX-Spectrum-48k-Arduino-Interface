@@ -42,6 +42,8 @@ SCREEN_ATTRIBUTES_SIZE      EQU SCREEN_ATTRIBUTES_END - SCREEN_ATTRIBUTES_START 
 
 LOADING_COLOUR_MASK			EQU %00000001 ; flashing border while loading data
 
+;CYBERNOID_ROM48K_ADDRESS    EQU $386E	; 48K Speccy ROM holds $FF here	for Cybernoid AY music check
+
 ;******************************************************************************
 ;   MACRO SECTION
 ;******************************************************************************
@@ -2289,352 +2291,741 @@ PT_DEL2:
 	ENDIF
 ;-------------------------------------------------------------------------
 
+
+
+
+
+
+
 ; =============================================================
-; ZX Spectrum 48K PSG Player (AY-3-8910)
-; Port of the Arduino PSG player
+; ZX Spectrum 48K PSG Player (AY-3-8910) - streamed from the Arduino
 ; =============================================================
-; AY ports (ZX Spectrum 128K style - change if your interface differs)
-AY_REG  EQU $FFFD       ; OUT (AY_REG),A  -> select register
-AY_DAT  EQU $BFFD       ; OUT (AY_DAT),A  -> write data
+; HOW IT WORKS
+;   * The Arduino reads the .PSG file and keeps a 256 byte circular buffer
+;     (PSG_BUF) topped up.  It only ever sends WHOLE PSG frames, so the ISR
+;     never has to cope with running dry half way through a frame.
+;   * The 50Hz interrupt (IM 2) plays ONE frame from the buffer, sets
+;     psg_frame, and returns WITHOUT 'EI'.  Interrupts therefore stay off.
+;   * The main loop spins (interrupts ON) waiting for psg_frame.  Because the
+;     ISR leaves interrupts off, the exchange with the Arduino that follows
+;     (HALT / NMI as usual) can never be hit by a maskable interrupt.
+;   * Exchange, once per frame (Z80 -> Arduino -> Z80):
+;         OUT tail      Z80 read index   -> Arduino works out the free space
+;         OUT status    bit0 = ENTER down -> Arduino can quit the player
+;         IN  count     0 = nothing, 1..254 = bytes follow, 255 = quit
+;         IN  data...   written to the ring (8 bit wrap, INC L)
+;
+;   Why spin instead of 'EI : HALT' to wait for the interrupt?  The Arduino
+;   treats "HALT line low" as "the Z80 wants something".  An idle HALT would
+;   look identical to an exchange HALT and it could not tell them apart
+;   (it would deadlock if it ever missed the short INT pulse).  With a spin
+;   loop the ONLY time HALT goes low is when the Z80 asks for a refill.
+;
+;   VU METER: three bars (one per AY channel) drawn with screen attributes by
+;   the ISR straight after the frame's AY writes, so it is locked to the sound.
+;   What a bar shows (see "VU METER" below for the details):
+;     tone channel : PITCH (log scale, ~3 cells per octave) x VOLUME
+;                    -> melodies / arpeggios move the bar even at constant volume
+;     noise only   : VOLUME  (drums / effects spike)
+;   Bars jump up instantly, fall at most VU_DECAY/16 of a cell per frame, and
+;   leave a dim "ghost" peak for VU_HOLD frames which then clears.
+;   Tear-free: the interrupt fires at the start of the frame and the beam
+;   doesn't reach the first bar row (screen row 7) until ~27000 T-states later.
+;
+;   Entered by the Arduino sending the address $2800 as a "command" (same
+;   trick as the RAM test at $2000).  Returns to 'mainloop' when told to quit.
+; =============================================================
+
+; AY ports (ZX Spectrum 128K ports)
+AY_REG  EQU $FFFD       ; select register
+AY_DAT  EQU $BFFD       ; write data
 
 ; PSG format commands
-PSG_EOI     EQU $FF     ; End of interrupt  (wait 1 frame)
-PSG_MULTI   EQU $FE     ; Multi EOI: [0xFE][count]  wait count*4 frames
+PSG_EOI     EQU $FF     ; End of interrupt (end frame)
+PSG_MULTI   EQU $FE     ; Multi EOI: [0xFE][count]  skip count*4 more frames
 PSG_EOM     EQU $FD     ; End of music
 
-; ; -------------------------------------------------------------
-; ; Variables in RAM - $B000..$B006  for now ...
-; psg_ptr:        EQU $B000       ; 2 bytes: tune read pointer
-; skip_counter:   EQU $B002       ; 2 bytes: multi-EOI frame counter
-; playing:        EQU $B004       ; 1 byte : 0 = stopped, 1 = playing
-; paused:         EQU $B005       ; 1 byte : 0 = run,     1 = paused
-; space_prev:     EQU $B006       ; 1 byte : SPACE debounce edge
-
+; Interrupt vector table page (see ORG $3D00)
+PSG_VEC_HI  EQU $3D
 
 ; -------------------------------------------------------------
-; RAM layout — adjust to your memory map.
-; $5B00 is the 48K printer buffer: free unless you print.
-; ($5CB6+ is also fine if you're not using BASIC.)
-; 23 bytes total.  AY_SHADOW *must* be page-aligned.
+; VU meter
 ; -------------------------------------------------------------
-RAM_BASE    EQU $B000
-AY_SHADOW   EQU RAM_BASE + 0      ; 16 bytes, page-aligned
-AY_SHADOW_HI EQU RAM_BASE / 256   ;
-playing     EQU RAM_BASE + 16
-space_prev  EQU RAM_BASE + 17
-skip_counter EQU RAM_BASE + 18    ; word
-psg_ptr     EQU RAM_BASE + 20     ; word
+VU_PITCH      EQU 1         ; 1 = pitch x volume on tone channels, 0 = volume only
+VU_COL0       EQU 5         ; first column of bar A
+VU_WIDTH      EQU 6         ; cells (attribute bytes) per bar
+VU_BOTTOM_ROW EQU 21        ; row of the lowest cell
+VU_LEVELS     EQU 15        ; cells per bar
+VU_DECAY      EQU 12        ; MAX fall per frame in 1/16 cells (8 = half a cell/frame)
+VU_HOLD       EQU 25        ; frames a dim ghost peak stays after the bar fell (50 = 1s)
+VU_CELL1      EQU $5800 + VU_BOTTOM_ROW*32 + VU_COL0    ; attr address of bar A cell 1
+VU_GREEN      EQU $60       ; bright, paper green  (cells 1-9)
+VU_YELLOW     EQU $70       ; bright, paper yellow (cells 10-12)
+VU_RED        EQU $50       ; bright, paper red    (cells 13-15)
+; ghost = same colour without BRIGHT; empty cells are black.
+; NOTE: the bar spacing (8 columns) is hard-coded as 3 x 'ADD A,A' in psg_vu_paint.
+
+; -------------------------------------------------------------
+; RAM layout (menu mode only - nothing else lives up here while browsing)
+;   $B000  page : AY shadow regs + variables   (AY_SHADOW must be page aligned)
+;   $B100  page : 256 byte ring buffer         (PSG_BUF    must be page aligned)
+; -------------------------------------------------------------
+PSG_RAM       EQU $B000
+PSG_BUF       EQU $B100
+PSG_BUF_HI    EQU PSG_BUF / 256
+AY_SHADOW     EQU PSG_RAM + 0       ; 16 bytes
+AY_SHADOW_HI  EQU PSG_RAM / 256
+psg_playing   EQU PSG_RAM + 16      ; 0 = paused, 1 = playing
+psg_space_prev EQU PSG_RAM + 17     ; SPACE debounce
+psg_frame     EQU PSG_RAM + 18      ; ISR set to 1 saying 50Hz tick happened
+psg_head      EQU PSG_RAM + 19      ; ring write index  (Arduino fills)
+psg_tail      EQU PSG_RAM + 20      ; ring read index   (ISR consumes)
+psg_skip      EQU PSG_RAM + 21      ; word: frames still to skip (multi EOI)
+psg_saved_sp  EQU PSG_RAM + 23      ; word: SP to restore on exit
+psg_vu_level  EQU PSG_RAM + 25      ; 3 bytes: smoothed level, 1/16 cell units (0..240)
+psg_vu_ghost  EQU PSG_RAM + 28      ; 3 bytes: ghost peak (cells)
+psg_vu_hold   EQU PSG_RAM + 31      ; 3 bytes: frames left before the ghost starts to clear
+psg_vu_dbar   EQU PSG_RAM + 34      ; 3 bytes: bar height currently drawn
+psg_vu_dghost EQU PSG_RAM + 37      ; 3 bytes: ghost height currently drawn
 
 ; -------------------------------------------------------------
 ORG $2800
 ; -------------------------------------------------------------
-MUSIC_INIT:
-    ; Setup IM 2 vector table at 0x3D00
-    ; 
-    ; ZX Spectrum 48K Floating Bus Workaround:
-    ;  The 257-byte table is filled with repeating bytes. So, whatever random 
-    ;  garbage the floating bus gives during the interrupt acknowledge cycle,
-    ;  the vector lookup always points to the same handler address.
-    ;  e.g. if the table at 0x3D00 holds 0x3E, 0x3E, 0x3E...
-    ;  When the interrupt fires, the Z80 reads the I register and jumps to 
-    ;  0x3E3E, where the interrupt service routine is kept.
+PSG_PLAY:
     DI
-    LD A, 0x3D       ; High byte of vector table (0x3D00)
-    LD I, A
-    IM 2            ; NOTE: see "ORG 0x3D00" for the Vector Table setup
+    LD (psg_saved_sp),SP
 
-    LD SP,$7FFF
+    LD A,PSG_VEC_HI         ; IM 2 table
+    LD I,A
+    IM 2
 
     XOR A
-    LD (playing),A
-   ; LD (paused),A
-    LD (space_prev),A
-    LD (skip_counter),A
-    LD (skip_counter+1),A
-    CALL find_tune_start
-    LD (psg_ptr),HL
-    CALL ay_reset
+    LD (psg_playing),A
+    LD (psg_space_prev),A
+    LD (psg_frame),A
+    LD (psg_head),A
+    LD (psg_tail),A
+    LD H,A
+    LD L,A
+    LD (psg_skip),HL
+
+    CALL psg_ay_reset
     LD A,1
-    LD (playing),A
-    EI
+    LD (psg_playing),A
+
+    ; VU meter: clear state 
+    LD HL,psg_vu_level
+    LD B,9                   ; level, ghost, hold = 9 bytes
+psg_vu_clr:
+    LD (HL),0
+    INC HL
+    DJNZ psg_vu_clr
+    LD A,$FF                ;  $FF forces update 
+    LD (psg_vu_dbar),A
+    LD (psg_vu_dbar+1),A
+    LD (psg_vu_dbar+2),A
+    LD (psg_vu_dghost),A
+    LD (psg_vu_dghost+1),A
+    LD (psg_vu_dghost+2),A
+    CALL psg_vu_update
+
+psg_loop:
+    ; Interrupt OFF (ISR left maskable interrupt disabled)
+    CALL psg_exchange       
+    OR A
+    JR NZ,psg_exit          ; Arduino told us to quit
+
+    XOR A
+    LD (psg_frame),A
+    EI                      ; Allow psg_isr to be called
+
+psg_wait_ISR_tick:
+    LD A,(psg_frame)       
+    OR A
+    JR Z,psg_wait_ISR_tick   ; seeing non zero - ISR tick happened
+    JR psg_loop             
+
+psg_exit:
+    DI
+    CALL psg_ay_reset     
+    LD SP,(psg_saved_sp)
+    IM 1
+    JP mainloop 
+
 
 ; -------------------------------------------------------------
-main_loop:
-        HALT
-        CALL check_keyboard
+; Arduino exchange (Interrupts MUST be off)
+; Ret: A=0 continue, A=1 quit
+; -------------------------------------------------------------
+psg_exchange:
+    LD A,(psg_tail)
+    OUT ($1F),A             ; latch: our read index
+    HALT                    ; Arduino reads the latch, then NMI
 
-        LD HL,(psg_ptr)
+    CALL psg_keys           ; A=status (for key presses like ENTER and SPACE)
+    OUT ($1F),A
+    HALT                    ; Arduino reads the latch, then NMI
 
+    LD C,$1F
+    HALT
+    IN B,(C)                ; byte count from Arduino
 
+    LD A,B
+    CP $FF                  ; Arduino end of frame marker 'PSG_EOI'
+    JR Z,psg_ex_quit
+    OR A
+    RET Z                   ; 0 bytes: A=0=carry on
 
-        JR main_loop
+    LD A,(psg_head)
+    LD L,A
+    LD H,PSG_BUF_HI
+psg_rx:
+    HALT
+    IN A,(C)
+    LD (HL),A
+    INC L                   ; 8 bit wrap = circular buffer for free
+    DJNZ psg_rx
+
+    LD A,L
+    LD (psg_head),A         ; commit
+    XOR A
+    RET
+
+psg_ex_quit:
+    LD A,1
+    RET
+
 
 ; -------------------------------------------------------------
-; Skip optional "PSG"+0x1A 16-byte header
-; Returns HL = pointer to payload
+; Keys: SPACE toggles pause  Returns A bit0=ENTER held.
 ; -------------------------------------------------------------
-find_tune_start:
-        LD HL,TUNE_DATA
-        LD A,(HL)
-        CP 'P'
-        RET NZ
-        INC HL
-        LD A,(HL)
-        CP 'S'
-        JR NZ,.not_psg
-        INC HL
-        LD A,(HL)
-        CP 'G'
-        JR NZ,.not_psg
-        INC HL
-        LD A,(HL)
-        CP $1A
-        JR NZ,.not_psg
-        LD HL,TUNE_DATA+16      ; header detected, skip it
-        RET
-.not_psg:
-        LD HL,TUNE_DATA
-        RET
+psg_keys:
+    LD BC,$7FFE
+    IN A,(C)
+    BIT 0,A
+    JR NZ,psg_k_released    ; SPACE up
+
+    LD A,(psg_space_prev)
+    OR A
+    JR NZ,psg_k_enter       ; still held - debounce
+    LD A,1
+    LD (psg_space_prev),A
+
+    LD A,(psg_playing)
+    OR A
+    JR Z,psg_k_resume
+    XOR A
+    LD (psg_playing),A
+    CALL psg_ay_mute
+    JR psg_k_enter
+psg_k_resume:
+    CALL psg_ay_unmute
+    LD A,1
+    LD (psg_playing),A
+    JR psg_k_enter
+
+psg_k_released:
+    XOR A
+    LD (psg_space_prev),A
+
+psg_k_enter:
+    LD BC,$BFFE
+    IN A,(C)
+    CPL
+    AND 1
+    RET
 
 
 ; -------------------------------------------------------------
-; ay_write: B = register (0-15), E = data.
-; Writes shadow, then hardware.
+; psg_ay_write: B=register (0-15), E=data.  Shadow + hardware.
 ; -------------------------------------------------------------
-ay_write:
-    LD IYH, AY_SHADOW_HI
-    LD IYL, B
-    LD (IY+0), E
+psg_ay_write:
+    PUSH HL
+    LD H,AY_SHADOW_HI
+    LD L,B
+    LD (HL),E
+    POP HL
     ; fall through
 
-; ay_write_raw: hardware only.
-; Preserves D, E, H, L.  Clobbers A, B, C.
-ay_write_raw:
-    LD A, B
-    LD BC, AY_REG
-    OUT (C), A
-    LD A, E
-    LD BC, AY_DAT
-    OUT (C), A
+psg_ay_write_raw:           ; hardware only
+    LD A,B
+    LD BC,AY_REG
+    OUT (C),A
+    LD B,$BF                ; flip to use AY_DAT
+    OUT (C),E
     RET
 
-
-
 ; -------------------------------------------------------------
-; Reset AY R0..R13 = 0 (also zeroes shadow).
+; Reset AY R0..R13 = 0 (and shadow), mixer R7 = $FF (all off)
 ; -------------------------------------------------------------
-ay_reset:
-        LD B,0
-.clear_loop:
-        LD E,0
-        PUSH BC
-        CALL ay_write
-        POP BC
-        INC B
-        LD A,B
-        CP 14
-        JR NZ,.clear_loop
-        RET
+psg_ay_reset:
+    LD B,0
+psg_ar_loop:
+    LD E,0
+    PUSH BC
+    CALL psg_ay_write
+    POP BC
+    INC B
+    LD A,B
+    CP 14
+    JR NZ,psg_ar_loop
+    LD B,7
+    LD E,$FF
+    JP psg_ay_write
 
-
-; -------------------------------------------------------------
-; Mute: zero R8..R10 (volume + envelope enable)
-; -------------------------------------------------------------
-ay_mute:
-    LD D, 8
-.loop_mute:
-    LD B, D
-    LD E, 0
-    CALL ay_write_raw
+; Mute: zero R8..R10 (hardware only, shadow keeps song values)
+psg_ay_mute:
+    LD D,8
+psg_am_loop:
+    LD B,D
+    LD E,0
+    CALL psg_ay_write_raw
     INC D
-    LD A, D
+    LD A,D
     CP 11
-    JR NZ, .loop_mute
+    JR NZ,psg_am_loop
     RET
 
-; -------------------------------------------------------------
-; Unmute: restore R8..R10 from shadow.
-; -------------------------------------------------------------
-ay_unmute:
-    LD D, 8
-.loop_unmute:
-    LD IYH, AY_SHADOW_HI
-    LD IYL, D
-    LD E, (IY+0)
-    LD B, D
-    CALL ay_write_raw
+; Unmute: restore R8..R10 from shadow
+psg_ay_unmute:
+    LD D,8
+psg_au_loop:
+    LD H,AY_SHADOW_HI
+    LD L,D
+    LD E,(HL)
+    LD B,D
+    CALL psg_ay_write_raw
     INC D
-    LD A, D
+    LD A,D
     CP 11
-    JR NZ, .loop_unmute
+    JR NZ,psg_au_loop
     RET
 
+
 ; -------------------------------------------------------------
-; 50 Hz ISR - PSG command processor
+; **** Deliberately NO 'EI' at the end of ISR return ***
+; The ISR's job is to play ONE ring buffer frame at 50Hz.
+; This ISR interrupts the Main loop.
+; The Main loop talks to the Arduino and will run 'EI' once it sees
+; that 'psg_frame' has been set by the ISR.
 ; -------------------------------------------------------------
+
 psg_isr:
-     ; //  PUSH AF
-     ; //  PUSH BC
-     ; //  PUSH DE
-    ;  //  PUSH HL
-   ; //    PUSH IY 
-        EX AF, AF' 
-        EXX        
+    EX AF,AF'
+    EXX
 
-        LD A,(playing)
-        OR A
-        JR Z,.exit
+    LD A,1
+    LD (psg_frame),A        ; tell the main loop a tick happened
 
-    ;    LD A,(paused)
-      ;  OR A
-    ;    JR NZ,.exit
-
-        ; -- skip_counter handling ------------------------------
-        LD HL,(skip_counter)
-        LD A,H
-        OR L
-        JR Z,.no_skip
-        DEC HL
-        LD (skip_counter),HL
-        JR .exit
-.no_skip:
-
-        ; -- walk tune ------------------------------------------
-        LD HL,(psg_ptr)
-
-.cmd_loop:
-        LD A,(HL)
-        INC HL
-
-        CP PSG_EOM
-        JR Z,.eom
-        CP PSG_MULTI
-        JR Z,.multi
-        CP PSG_EOI
-        JR Z,.eoi
-
-        ; Register write
-        CP 16                   ; only 0..15 are real AY registers
-        JR NC,.skip_reg
-        LD B,A                  ; B = register
-        LD A,(HL)
-        INC HL
-        LD E,A                  ; E = data
-      ;  PUSH HL
-        CALL ay_write
-      ;  POP HL
-        JR .cmd_loop
-
-.skip_reg:
-        INC HL                  ; consume the data byte anyway
-        JR .cmd_loop
-
-.eoi:
-        LD (psg_ptr),HL
-        JR .exit
-
-.multi:
-        LD A,(HL)               ; count byte
-        INC HL
-        LD (psg_ptr),HL
-        ; skip_counter = count * 4 (16-bit)
-        LD L,A
-        LD H,0
-        ADD HL,HL               ; *2
-        ADD HL,HL               ; *4
-        LD (skip_counter),HL
-        JR .exit
-
-.eom:
-        CALL find_tune_start
-        LD (psg_ptr),HL
-        ; XOR A
-        ; LD (playing),A
-        ; LD (psg_ptr),HL
-        JR .exit
-.exit:
-    ;   // POP IY
-        ;POP HL
-        ;POP DE
-        ;POP BC
-        ;POP AF
-        EXX            
-        EX AF, AF'     
-        EI
-        RETI
-                   
-; -------------------
-; SPACE toggles pause 
-; -------------------
-check_keyboard:
-    LD BC, $7FFE
-    IN A, (C)
-    BIT 0, A
-    JR NZ, .released
-
-    LD A, (space_prev)
+    LD A,(psg_playing)
     OR A
-    RET NZ                     ; still held — debounce
+    JR Z,psg_isr_exit       ; paused
 
-    LD A, 1
-    LD (space_prev), A
+    LD HL,(psg_skip)        ; multi-EOI frame skipping
+    LD A,H
+    OR L
+    JR Z,psg_isr_play
+    DEC HL
+    LD (psg_skip),HL
+    JR psg_isr_exit
 
-    LD A, (playing)
+psg_isr_play:
+    LD A,(psg_tail)
+    LD L,A
+    LD A,(psg_head)
+    CP L
+    JR Z,psg_isr_exit       ; ring empty (underrun) - hold last sound
+    LD H,PSG_BUF_HI
+
+psg_isr_cmd:
+    LD A,(HL)
+    INC L                   ; 8 bit wrap
+    CP PSG_EOI
+    JR Z,psg_isr_eoi
+    CP PSG_MULTI
+    JR Z,psg_isr_multi
+    CP PSG_EOM
+    JR Z,psg_isr_eoi
+    CP 16
+    JR NC,psg_isr_badreg    ; only 0..15 are real AY registers
+    LD B,A                  ; register
+    LD E,(HL)               ; data
+    INC L
+    CALL psg_ay_write       ; preserves HL
+    JR psg_isr_cmd
+
+    ; Running out of flash/RAM on the Arduino side, so doing checks here rather than sanitising data
+psg_isr_badreg:
+    INC L                   ; just consume it!
+    JR psg_isr_cmd
+
+psg_isr_multi:
+    LD E,(HL)               ; count
+    INC L
+    LD A,L
+    LD (psg_tail),A
+    LD L,E
+    LD H,0
+    ADD HL,HL               ; x2
+    ADD HL,HL               ; x4
+    LD (psg_skip),HL
+    JR psg_isr_exit
+
+psg_isr_eoi:
+    LD A,L
+    LD (psg_tail),A
+
+psg_isr_exit:
+    CALL psg_vu_update      ; every tick (also while paused/skipping) - update bars!
+    EXX
+    EX AF,AF'
+    RETI                    ; *** NO 'EI' BEFORE ****
+
+
+; -------------------------------------------------------------
+; VU METER - 3 bars using screen attributes.
+; *** NOTE: Used by the 50hz ISR ****
+; -------------------------------------------------------------
+psg_vu_update:
+    LD C,0                      ; channel
+psg_vu_chan:
+    CALL psg_vu_target          ; A=target*16
+
+    ; smooth: instant attack, limited fall
+    LD E,A                      ; target
+    LD B,0
+    LD HL,psg_vu_level
+    ADD HL,BC
+    LD A,(HL)
+    SUB VU_DECAY
+    JR NC,psg_vu_dec_ok
+    XOR A
+psg_vu_dec_ok:
+    CP E
+    JR NC,psg_vu_keep           ; decayed value above target
+    LD A,E                      ; attack: jump to target
+psg_vu_keep:
+    LD (HL),A
+    RRCA
+    RRCA
+    RRCA
+    RRCA
+    AND $0F
+    LD E,A                      ; E=bar attrib height
+
+    ;  ghost / peak hold -> D
+    LD B,0
+    LD HL,psg_vu_ghost
+    ADD HL,BC
+    LD A,(HL)                   ; ghost
+    CP E
+    JR NC,psg_vu_g_ge           ; ghost >= bar
+    LD (HL),E                   ; bar above ghost: ghost follows the bar
+    JR psg_vu_g_reload
+psg_vu_g_ge:
+    JR Z,psg_vu_g_reload        ; equal: peak refreshed
+    LD B,0                      ; ghost above bar: hold, then clear
+    LD HL,psg_vu_hold
+    ADD HL,BC
+    LD A,(HL)
     OR A
-    JR Z, .unpause
+    JR Z,psg_vu_g_fall
+    DEC (HL)                    ; still holding
+    JR psg_vu_g_done
+psg_vu_g_fall:
+    LD B,0
+    LD HL,psg_vu_ghost
+    ADD HL,BC
+    DEC (HL)                    ; clear one cell per frame
+    JR psg_vu_g_done
+psg_vu_g_reload:
+    LD B,0
+    LD HL,psg_vu_hold
+    ADD HL,BC
+    LD (HL),VU_HOLD
+psg_vu_g_done:
+    LD B,0
+    LD HL,psg_vu_ghost
+    ADD HL,BC
+    LD D,(HL)                   ; D=ghost height
 
-    XOR A
-    LD (playing), A
-    CALL ay_mute
-    RET
+    ; something changed - draw column 
+    LD B,0
+    LD HL,psg_vu_dbar
+    ADD HL,BC
+    LD A,(HL)
+    CP E
+    JR NZ,psg_vu_changed
+    LD B,0
+    LD HL,psg_vu_dghost
+    ADD HL,BC
+    LD A,(HL)
+    CP D
+    JR Z,psg_vu_next            ; nothing to redraw
+psg_vu_changed:
+    LD B,0
+    LD HL,psg_vu_dbar
+    ADD HL,BC
+    LD (HL),E
+    LD B,0
+    LD HL,psg_vu_dghost
+    ADD HL,BC
+    LD (HL),D
+    CALL psg_vu_paint           ; C=channel, E=bar, D=ghost
 
-.unpause:
-    CALL ay_unmute
-    LD A, 1
-    LD (playing), A
-    RET
-
-.released:
-    XOR A
-    LD (space_prev), A
+psg_vu_next:
+    INC C
+    LD A,C
+    CP 3
+    JP NZ,psg_vu_chan
     RET
 
 
 ; -------------------------------------------------------------
-; Tune data (payload, optionally with the 16-byte PSG header)
+; psg_vu_target: C=channel.  Returns A=target (cellsx16, 0..240).
+; Anything audible is at least 1 scrren attribute
 ; -------------------------------------------------------------
-TUNE_DATA:
-        ; e.g.  DEFB "PSG",$1A,0,0,0,0,0,0,0,0,0,0,0,0
-        ;       ... payload bytes ...
-        ;       must end with DEFB $FD (end-of-music) for the loop
- 
-; TO-DO ... Add Circular Buffer to be updated from Arduino
+psg_vu_target:
+    LD A,(psg_playing)
+    OR A
+    JR Z,psg_vu_t_zero          ; paused
+    LD B,0
+    LD HL,psg_vu_masks
+    ADD HL,BC
+    LD E,(HL)                   ; E = R7 tone|noise disable bits for this channel
+    LD H,AY_SHADOW_HI
+    LD A,C
+    ADD A,8
+    LD L,A
+    LD A,(HL)                   ; R8 + channel
+    LD B,15
+    BIT 4,A
+    JR NZ,psg_vu_t_env          ; envelope mode: full volume, mixer check differs
+    AND $0F
+    JR Z,psg_vu_t_zero          ; volume 0
+    LD B,A                      ; B = volume 1..15
+    LD A,(AY_SHADOW+7)
+    LD D,A                      ; D = R7
+    AND E
+    CP E
+    JR Z,psg_vu_t_zero          ; tone and noise both off: silent
+    JR psg_vu_t_decide
+psg_vu_t_env:
+    LD A,(AY_SHADOW+7)
+    LD D,A
+    AND E
+    CP E
+    IF VU_PITCH
+    JR Z,psg_vu_t_buzz          ; envelope is generating the sound itself
+    ELSE
+    JR Z,psg_vu_t_vol
+    ENDIF
+psg_vu_t_decide:                ; B = volume, D = R7, E = mask
+    IF VU_PITCH
+    LD A,E
+    AND 7                       ; this channel's tone-disable bit
+    AND D
+    JR NZ,psg_vu_t_vol          ; tone disabled (noise only): use volume
+    ; ---- tone period -> D:E (12 bit) ----
+    LD A,C
+    ADD A,A                     ; R(2c) fine, R(2c+1) coarse
+    LD L,A
+    LD H,AY_SHADOW_HI
+    LD E,(HL)
+    INC L
+    LD A,(HL)
+    AND $0F
+    LD D,A
+    CALL psg_vu_log4            ; A = 4 x log2(T) (0..47)
+    JR psg_vu_t_cell
 
-     DEFB 0x50,0x53,0x47,0x1A,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xFF,0xFF,0x00,0x70,0x01,0x04,0x02,0xE1,0x03,0x08,0x04,0x70,0x05,0x04,0x06,0x14,0x07,0x28,0x08,0x0A,0x09,0x0D,0x0A,0x0D,0xFF,0x04,0x38,0x05,0x02,0xFF,0x07,0x38,0xFF,0x04,0x70,0x05,0x04,0xFF,0xFF,0x04,0x38,0x05,0x02,0x0A,0x0C,0xFF,0xFF,0x04,0x70,0x05,0x04,0xFF,0x09,0x0C,0xFF,0x04,0x38,0x05,0x02,0xFF,0x0A,0x0B,0xFF,0x04,0x70,0x05,0x04,0xFF,0xFF,0x04,0x38,0x05,0x02,0xFF,0xFF,0x07,0x28,0x09,0x0D,0x0A,0x0D,0xFF,0x0A,0x0C,0xFF,0x04,0x70,0x05,0x04,0x07,0x38,0x09,0x0C,0xFF,0xFF,0x04,0x38,0x05,0x02,0xFF,0xFF,0x04,0x70,0x05,0x04,0x0A,0x0B,0xFF,0xFF,0x04,0x38,0x05,0x02,0xFF,0xFF,0x04,0x70,0x05,0x04,0x09,0x0B,0xFF,0x0A,0x0A,0xFF,0x04,0x38,0x05,0x02,0xFF,0xFF,0x04,0x70,0x05,0x04,0xFF,0x07,0x28,0x09,0x0D,0x0A,0x0D,0xFF,0x04,0x38,0x05,0x02,0xFF,0x07,0x38,0x0A,0x0C,0xFF,0x04,0x70,0x05,0x04,0xFF,0x09,0x0C,0xFF,0x04,0x38,0x05,0x02,0xFF,0xFF,0x04,0x70,0x05,0x04,0x0A,0x0B,0xFF,0xFF,0x04,0x38,0x05,0x02,0xFF,0xFF,0x04,0x70,0x05,0x04,0xFF,0x09,0x0B,0x0A,0x0A,0xFF,0x04,0x38,0x05,0x02,0xFF,0xFF,0x00,0x1C,0x01,0x01,0x04,0xA9,0x05,0x00,0x07,0x28,0x09,0x0D,0x0A,0x0D,0xFF,0xFF,0x04,0x52,0x05,0x01,0x07,0x38,0xFF,0x0A,0x0C,0xFF,0x04,0xA9,0x05,0x00,0xFF,0x04,0x52,0x05,0x01,0x07,0x28,0x0A,0x0D,0xFF,0x04,0xA9,0x05,0x00,0xFF,0x07,0x38,0x09,0x0C,0xFF,0x04,0x52,0x05,0x01,0xFF,0x0A,0x0C,0xFF,0x04,0xA9,0x05,0x00,0xFF,0xFF,0x04,0x52,0x05,0x01,0xFF,0xFF,0x04,0xA9,0x05,0x00,0x0A,0x0B,0xFF,0x00,0x2D,0x02,0xE9,0x03,0x07,0x04,0x1C,0x05,0x01,0x07,0x28,0x09,0x0D,0x0A,0x0D,0xFF,0x04,0x8E,0x05,0x00,0x09,0x0C,0xFF,0x07,0x38,0xFF,0x04,0x1C,0x05,0x01,0xFF,0xFF,0x04,0x8E,0x05,0x00,0x0A,0x0C,0xFF,0xFF,0x04,0x1C,0x05,0x01,0xFF,0xFF,0x04,0x8E,0x05,0x00,0x09,0x0B,0xFF,0x00,0x3F,0x02,0x0C,0x04,0xFD,0x07,0x28,0x09,0x0D,0x0A,0x0D,0xFF,0x04,0x7F,0x0A,0x0C,0xFF,0x07,0x38,0xFF,0x04,0xFD,0xFF,0xFF,0x04,0x7F,0xFF,0x0A,0x0B,0xFF,0x04,0xFD,0xFF,0x09,0x0C,0xFF,0x04,0x7F,0xFF,0x00,0xD5,0x01,0x00,0x02,0xA7,0x03,0x06,0x04,0xD5,0x07,0x28,0x09,0x0D,0x0A,0x0D,0xFF,0x00,0x6A,0x04,0x6A,0xFF,0x07,0x38,0x0A,0x0C,0xFF,0x00,0xD5,0x04,0xD5,0xFF,0xFF,0x00,0x54,0x04,0x6A,0xFF,0xFF,0x00,0xA9,0x04,0xD5,0x09,0x0C,0x0A,0x0B,0xFF,0xFF,0x00,0x54,0x04,0x6A,0xFF,0x00,0x1C,0x01,0x01,0xFF,0x00,0x8E,0x01,0x00,0x04,0xD5,0xFF,0x0A,0x0A,0xFF,0x00,0x1C,0x01,0x01,0x04,0x6A,0xFF,0xFF,0x00,0x6A,0x01,0x00,0x04,0xD5,0x07,0x28,0x09,0x0D,0xFF,0x09,0x0C,0xFF,0x00,0xD5,0x04,0x6A,0x07,0x38,0x0A,0x09,0xFF,0xFF,0x00,0x6A,0x04,0xD5,0xFF,0x00,0x52,0x01,0x01,0xFF,0x00,0xA9,0x01,0x00,0x04,0x6A,0xFF,0xFF,0x00,0x52,0x01,0x01,0x04,0xD5,0xFF,0x09,0x0B,0xFF,0x00,0x8E,0x01,0x00,0x04,0x6A,0xFF,0xFF,0x00,0x1C,0x01,0x01,0x04,0xD5,0xFF,0xFF,0x00,0x8E,0x01,0x00,0x04,0x6A,0xFF,0x00,0xAA,0x01,0x01,0x07,0x28,0x09,0x0D,0xFF,0x00,0xD5,0x01,0x00,0x04,0xD5,0xFF,0x07,0x38,0xFF,0x00,0xAA,0x01,0x01,0x04,0x6A,0x09,0x0C,0xFF,0xFF,0x00,0xA9,0x01,0x00,0x04,0xD5,0xFF,0xFF,0x00,0x52,0x01,0x01,0x04,0x6A,0xFF,0xFF,0x00,0xA9,0x01,0x00,0x04,0xD5,0xFF,0x00,0x38,0x01,0x02,0xFF,0x00,0x1C,0x01,0x01,0x04,0x6A,0x09,0x0B,0xFF,0xFF,0x00,0x38,0x01,0x02,0x04,0xD5,0xFF,0xFF,0x00,0xD5,0x01,0x00,0x04,0x8E,0x07,0x28,0x09,0x0D,0x0A,0x0D,0xFF,0xFF,0x00,0xAA,0x01,0x01,0x04,0x1C,0x05,0x01,0x07,0x38,0xFF,0x0A,0x0C,0xFF,0x00,0xD5,0x01,0x00,0x04,0x8E,0x05,0x00,0xFF,0x00,0x52,0x01,0x01,0x04,0xFD,0x07,0x28,0x0A,0x0D,0xFF,0x00,0xA9,0x01,0x00,0x04,0x7F,0x09,0x0C,0xFF,0x07,0x38,0xFF,0x00,0x52,0x01,0x01,0x04,0xFD,0xFF,0x0A,0x0C,0xFF,0x00,0x8E,0x01,0x00,0x04,0x7F,0xFF,0xFF,0x00,0x1C,0x01,0x01,0x04,0xFD,0xFF,0xFF,0x00,0x8E,0x01,0x00,0x04,0x7F,0x09,0x0B,0x0A,0x0B,0xFF,0x00,0x52,0x01,0x01,0x04,0xD5,0x07,0x28,0x09,0x0D,0x0A,0x0D,0xFF,0x00,0xA9,0x01,0x00,0x04,0x6A,0xFF,0x07,0x38,0xFF,0x00,0x52,0x01,0x01,0x04,0xD5,0xFF,0xFF,0x00,0x6A,0x01,0x00,0x04,0x6A,0x0A,0x0C,0xFF,0xFF,0x00,0xD5,0x04,0xD5,0xFF,0x09,0x0C,0xFF,0x00,0x6A,0x04,0x6A,0xFF,0x00,0x1C,0x01,0x01,0x04,0xBE,0x07,0x28,0x09,0x0D,0x0A,0x0D,0xFF,0x00,0x8E,0x01,0x00,0x04,0x5F,0x0A,0x0C,0xFF,0x07,0x38,0xFF,0x00,0x1C,0x01,0x01,0x04,0xBE,0xFF,0xFF,0x00,0x54,0x01,0x00,0x04,0x5F,0xFF,0x0A,0x0B,0xFF,0x00,0xA9,0x04,0xBE,0x09,0x0C,0xFF,0xFF,0x00,0x54,0x04,0x5F,0xFF,0x00,0x9F,0x02,0xFC,0x03,0x04,0x04,0x9F,0x07,0x28,0x09,0x0D,0x0A,0x0D,0xFF,0x00,0x50,0x04,0x50,0xFF,0x07,0x38,0x0A,0x0C,0xFF,0x00,0x9F,0x04,0x9F,0xFF,0xFF,0x00,0x3F,0x04,0x50,0xFF,0x09,0x0C,0xFF,0x00,0x7F,0x04,0x9F,0x0A,0x0B,0xFF,0xFF,0x00,0x3F,0x04,0x50,0xFF,0x00,0xD5,0xFF,0x00,0x6A,0x04,0x9F,0xFF,0x0A,0x0A,0xFF,0x00,0xD5,0x04,0x50,0xFF,0x09,0x0B,0xFF,0x00,0x50,0x04,0x9F,0x07,0x28,0x09,0x0D,0xFF,0xFF,0x00,0x9F,0x04,0x50,0x07,0x38,0x0A,0x09,0xFF,0xFF,0x00,0x50,0x04,0x9F,0xFF,0x00,0xFD,0xFF,0x00,0x7F,0x04,0x50,0xFF,0xFF,0x00,0xFD,0x04,0x9F,0x09,0x0C,0xFF,0xFF,0x00,0x6A,0x04,0x50,0xFF,0xFF,0x00,0xD5,0x04,0x9F,0xFF,0xFF,0x00,0x6A,0x04,0x50,0xFF,0x00,0x3F,0x01,0x01,0x07,0x28,0x09,0x0D,0xFF,0x00,0x9F,0x01,0x00,0x04,0x9F,0xFF,0x07,0x38,0x09,0x0C,0xFF,0x00,0x3F,0x01,0x01,0x04,0x50,0xFF,0xFF,0x00,0x7F,0x01,0x00,0x04,0x9F,0xFF,0xFF,0x00,0xFD,0x04,0x50,0xFF,0xFF,0x00,0x7F,0x04,0x9F,0xFF,0x00,0xAA,0x01,0x01,0x09,0x0B,0xFF,0x00,0xD5,0x01,0x00,0x04,0x50,0xFF,0xFF,0x00,0xAA,0x01,0x01,0x04,0x9F,0xFF,0xFF,0x00,0x9F,0x01,0x00,0x04,0x5F,0x07,0x28,0x09,0x0D,0x0A,0x0D,0xFF,0xFF,0x00,0x3F,0x01,0x01,0x04,0xBE,0x07,0x38,0xFF,0x0A,0x0C,0xFF,0x00,0x9F,0x01,0x00,0x04,0x5F,0x09,0x0C,0xFF,0x00,0xFD,0x04,0xD5,0x07,0x28,0x09,0x0D,0x0A,0x0D,0xFF,0x00,0x7F,0x04,0x6A,0xFF,0x07,0x38,0xFF,0x00,0xFD,0x04,0xD5,0xFF,0x0A,0x0C,0xFF,0x00,0x6A,0x04,0x6A,0xFF,0xFF,0x00,0xD5,0x04,0xD5,0xFF,0x09,0x0C,0xFF,0x00,0x6A,0x04,0x6A,0x0A,0x0B,0xFF,0x00,0xFD,0x04,0xBE,0x07,0x28,0x09,0x0D,0x0A,0x0D,0xFF,0x00,0x7F,0x04,0x5F,0xFF,0x07,0x38,0xFF,0x00,0xFD,0x04,0xBE,0xFF,0xFF,0x00,0x50,0x04,0x5F,0x0A,0x0C,0xFF,0xFF,0x00,0x9F,0x04,0xBE,0x09,0x0C,0xFF,0xFF,0x00,0x50,0x04,0x5F,0xFF,0x00,0xD5,0x04,0x9F,0x07,0x28,0x09,0x0D,0x0A,0x0D,0xFF,0x00,0x6A,0x04,0x50,0x0A,0x0C,0xFF,0x07,0x38,0xFF,0x00,0xD5,0x04,0x9F,0xFF,0xFF,0x00,0x3F,0x04,0x50,0xFF,0x09,0x0C,0x0A,0x0B,0xFF,0x00,0x7F,0x04,0x9F,0xFF,0xFF,0x00,0x3F,0x04,0x50,0xFF,0x00,0xBE,0x02,0xED,0x03,0x05,0x04,0x7F,0x07,0x28,0x09,0x0D,0x0A,0x0D,0xFF,0x00,0x5F,0x04,0x3F,0xFF,0x07,0x38,0x0A,0x0C,0xFF,0x00,0xBE,0x04,0x7F,0xFF,0xFF,0x00,0x50,0x04,0x3F,0x09,0x0C,0xFF,0xFF,0x00,0x9F,0x04,0x7F,0x0A,0x0B,0xFF,0xFF,0x00,0x50,0x04,0x3F,0xFF,0x00,0xFD,0x04,0x8E,0x0A,0x0D,0xFF,0x00,0x7F,0x04,0x47,0xFF,0xFF,0x00,0xFD,0x04,0x8E,0x09,0x0B,0x0A,0x0C,0xFF,0xFF,0x00,0x5F,0x04,0x50,0x07,0x28,0x08,0x0B,0x09,0x0D,0x0A,0x0D,0xFF,0xFF,0x00,0xBE,0x04,0x9F,0x07,0x38,0xFF,0xFF,0x00,0x5F,0x04,0x50,0x0A,0x0C,0xFF,0x00,0x3F,0x01,0x01,0x04,0x8E,0x0A,0x0D,0xFF,0x00,0x9F,0x01,0x00,0x04,0x47,0xFF,0x09,0x0C,0xFF,0x00,0x3F,0x01,0x01,0x04,0x8E,0xFF,0xFF,0x00,0x7F,0x01,0x00,0x04,0x47,0x0A,0x0C,0xFF,0xFF,0x00,0xFD,0x04,0x8E,0xFF,0xFF,0x00,0x7F,0x04,0x47,0xFF,0x00,0x7B,0x01,0x01,0x04,0x9F,0x07,0x28,0x09,0x0D,0x0A,0x0D,0xFF,0x00,0xBE,0x01,0x00,0x04,0x50,0x09,0x0C,0x0A,0x0C,0xFF,0x07,0x38,0xFF,0x00,0x7B,0x01,0x01,0x04,0x9F,0xFF,0xFF,0x00,0x9F,0x01,0x00,0x04,0x50,0xFF,0x0A,0x0B,0xFF,0x00,0x3F,0x01,0x01,0x04,0x9F,0xFF,0xFF,0x00,0x9F,0x01,0x00,0x04,0x50,0x09,0x0B,0xFF,0x00,0xFA,0x01,0x01,0x04,0xA9,0x0A,0x0D,0xFF,0x00,0xFD,0x01,0x00,0x04,0x54,0xFF,0x0A,0x0C,0xFF,0x00,0xFA,0x01,0x01,0x04,0xA9,0xFF,0xFF,0x00,0xBE,0x01,0x00,0x04,0x54,0x07,0x28,0x09,0x0D,0xFF,0xFF,0x00,0x7B,0x01,0x01,0x04,0xA9,0x07,0x38,0x0A,0x0B,0xFF,0x09,0x0C,0xFF,0x00,0xBE,0x01,0x00,0x04,0x54,0xFF,0x00,0x3F,0x01,0x01,0x04,0x9F,0x07,0x28,0x09,0x0D,0x0A,0x0D,0xFF,0x00,0x9F,0x01,0x00,0x04,0x50,0xFF,0x07,0x38,0xFF,0x00,0x3F,0x01,0x01,0x04,0x9F,0x0A,0x0C,0xFF,0xFF,0x00,0x7F,0x01,0x00,0x04,0x50,0xFF,0xFF,0x00,0xFD,0x04,0x9F,0x09,0x0C,0xFF,0x0A,0x0B,0xFF,0x00,0x7F,0x04,0x50,0xFF,0x00,0x3F,0x01,0x01,0x04,0x8E,0x07,0x28,0x09,0x0D,0x0A,0x0D,0xFF,0x00,0x9F,0x01,0x00,0x04,0x47,0xFF,0x07,0x38,0xFF,0x00,0x3F,0x01,0x01,0x04,0x8E,0xFF,0x0A,0x0C,0xFF,0x00,0x5F,0x01,0x00,0x04,0x47,0xFF,0x09,0x0C,0xFF,0x00,0xBE,0x04,0x8E,0xFF,0xFF,0x00,0x5F,0x04,0x47,0x0A,0x0B,0xFF,0x00,0xFD,0x04,0x7F,0x07,0x28,0x09,0x0D,0x0A,0x0D,0xFF,0x00,0x7F,0x04,0x3F,0xFF,0x07,0x38,0xFF,0x00,0xFD,0x04,0x7F,0xFF,0xFF,0x00,0x50,0x04,0x3F,0x09,0x0C,0x0A,0x0C,0xFF,0xFF,0x00,0x9F,0x04,0x7F,0xFF,0xFF,0x00,0x50,0x04,0x3F,0xFF,0x00,0xE9,0x01,0x07,0x02,0xA7,0x03,0x06,0x04,0x6A,0x06,0x1D,0x07,0x21,0x09,0x0D,0x0A,0x0D,0xFF,0x04,0x35,0x06,0x1C,0x0A,0x0C,0xFF,0x06,0x1B,0x07,0x31,0xFF,0x04,0x6A,0x06,0x1A,0xFF,0x06,0x19,0x09,0x0C,0xFF,0x04,0x35,0x06,0x18,0xFF,0x06,0x17,0x0A,0x0B,0xFF,0x04,0x6A,0x06,0x16,0xFF,0x06,0x15,0xFF,0x04,0x35,0x06,0x14,0xFF,0x06,0x13,0xFF,0x04,0x6A,0x06,0x12,0x0A,0x0A,0xFF,0x06,0x11,0x09,0x0B,0xFF,0x04,0x35,0x06,0x10,0xFF,0x06,0x0F,0xFF,0x04,0x6A,0x06,0x0E,0xFF,0x06,0x0D,0x0A,0x09,0xFF,0x04,0x35,0x06,0x0C,0xFF,0x06,0x0B,0xFF,0x04,0x6A,0x06,0x0A,0xFF,0x06,0x09,0x09,0x0A,0xFF,0x04,0x35,0x06,0x08,0xFF,0x06,0x07,0xFF,0x04,0x6A,0x06,0x06,0xFF,0x06,0x00,0xFF,0x04,0x35,0x06,0x06,0xFF,0x06,0x07,0xFF,0x04,0x6A,0x06,0x08,0xFF,0x06,0x09,0x09,0x09,0xFF,0x04,0x35,0x06,0x0A,0xFF,0x06,0x0B,0xFF,0x04,0x6A,0x06,0x0C,0xFF,0x06,0x0D,0xFF,0x04,0x35,0x06,0x0E,0xFF,0x06,0x0F,0xFF,0x04,0x6A,0x06,0x10,0xFF,0x06,0x11,0x09,0x08,0xFF,0x04,0x35,0x06,0x12,0xFF,0x06,0x13,0xFF,0x07,0x3F    
-     DEFB 0xFE,0x44
-     DEFB $FD
+psg_vu_t_buzz:                  ; envelope period R11/R12 as a pitch
+    LD HL,AY_SHADOW + 11
+    LD E,(HL)
+    INC L
+    LD D,(HL)
+    CALL psg_vu_log4            ; A = 4 x log2(E)
+    ADD A,16                    ; envelope cycle ~ a tone of period 16*E
+    ; fall through
 
-; ------------------------------------------------------------
+psg_vu_t_cell:
+    CP 48
+    JR C,psg_vu_t_inrange
+    LD A,47
+psg_vu_t_inrange:
+    LD L,A
+    LD H,0
+    LD DE,psg_vu_pitchtab
+    ADD HL,DE
+    LD D,(HL)                   ; D = pitch cell 1..15
+    LD HL,psg_vu_voltab
+    LD A,L
+    ADD A,B
+    LD L,A
+    JR NC,psg_vu_t_vnc
+    INC H
+psg_vu_t_vnc:
+    LD B,(HL)                   ; B = volume factor 1..16
+    XOR A
+psg_vu_t_mul:
+    ADD A,D
+    DJNZ psg_vu_t_mul           ; A = cell * factor (max 240)
+    CP 16
+    RET NC
+    LD A,16                     ; audible: never less than one cell
+    RET
+    ENDIF
+
+psg_vu_t_vol:                   ; volume only (1..15 -> 16..240)
+    LD A,B
+    ADD A,A
+    ADD A,A
+    ADD A,A
+    ADD A,A
+    RET
+psg_vu_t_zero:
+    XOR A
+    RET
+
+
+    IF VU_PITCH
+; -------------------------------------------------------------
+; psg_vu_log4: D:E = 16 bit value (0 counts as 1).
+; Returns A = 4*floor(log2 V) + the next two bits (quarter-octave steps, 0..63).
+; -------------------------------------------------------------
+psg_vu_log4:
+    LD A,D
+    OR E
+    JR NZ,psg_vu_l_nz
+    INC E
+psg_vu_l_nz:
+    LD H,15                     ; H = floor(log2 V) once normalised
+psg_vu_l_norm:
+    BIT 7,D
+    JR NZ,psg_vu_l_done
+    SLA E
+    RL D
+    DEC H
+    JR NZ,psg_vu_l_norm
+psg_vu_l_done:
+    LD A,D
+    RLCA
+    RLCA
+    RLCA
+    AND 3                       ; m = the two bits below the leading one
+    LD L,A
+    LD A,H
+    ADD A,A
+    ADD A,A                     ; 4 * p
+    ADD A,L
+    RET
+    ENDIF
+
+
+; -------------------------------------------------------------
+; psg_vu_paint: repaint a whole bar column.
+; C = channel, E = bar height (cells), D = ghost height (cells).
+; Preserves BC, DE.  Clobbers AF, HL.
+; -------------------------------------------------------------
+psg_vu_paint:
+    PUSH BC
+    LD A,C
+    ADD A,A
+    ADD A,A
+    ADD A,A                     ; * 8 columns between bars
+    ADD A,VU_CELL1 & $FF
+    LD L,A
+    LD H,VU_CELL1 / 256
+    JR NC,psg_vu_p_nc
+    INC H
+psg_vu_p_nc:
+    LD B,1                      ; B = cell number k (1 = bottom)
+psg_vu_p_cell:
+    LD A,B                      ; lit colour by height
+    CP 10
+    LD A,VU_GREEN
+    JR C,psg_vu_p_col
+    LD A,B
+    CP 13
+    LD A,VU_YELLOW
+    JR C,psg_vu_p_col
+    LD A,VU_RED
+psg_vu_p_col:
+    LD C,A                      ; C = lit colour
+    LD A,E
+    CP B                        ; bar - k
+    LD A,C
+    JR NC,psg_vu_p_fill         ; k <= bar: lit
+    LD A,D
+    CP B                        ; ghost - k
+    LD A,C
+    JR C,psg_vu_p_off           ; k > ghost: empty
+    AND $BF                     ; ghost: same colour, not bright
+    JR psg_vu_p_fill
+psg_vu_p_off:
+    XOR A
+psg_vu_p_fill:
+    REPT VU_WIDTH - 1
+    LD (HL),A
+    INC L
+    ENDM
+    LD (HL),A
+    LD A,L
+    SUB VU_WIDTH - 1
+    LD L,A                      ; back to the left edge of the cell
+    LD A,L                      ; next cell up = previous attribute row (-32)
+    SUB 32
+    LD L,A
+    JR NC,psg_vu_p_nb
+    DEC H
+psg_vu_p_nb:
+    INC B
+    LD A,B
+    CP VU_LEVELS + 1
+    JR NZ,psg_vu_p_cell
+    POP BC
+    RET
+
+
+; R7 bits that must BOTH be set for a channel to be silent (tone off + noise off)
+psg_vu_masks:
+    DEFB $09, $12, $24
+
+    IF VU_PITCH
+; Pitch->bar cell.  Index f = 4*floor(log2(period)) + the next two bits
+; (quarter-octave steps; small f = high pitch).
+; Default: ~3 cells per octave from about 55Hz (cell 1, f=43) up to about 1.7kHz
+; (cell 15, f=24); lower notes sit on cell 1, higher ones on cell 15.
+;   cell = 1 + round((43 - f) * 14 / 19), limited to 1..15
+psg_vu_pitchtab:
+    DEFB 15,15,15,15,15,15,15,15,15,15,15,15      ; f=0..11
+    DEFB 15,15,15,15,15,15,15,15,15,15,15,15      ; f=12..23
+    DEFB 15,14,14,13,12,11,11,10,9,8,8,7          ; f=24..35
+    DEFB 6,5,5,4,3,2,2,1,1,1,1,1                  ; f=36..47
+
+; Volume (0..15) -> how much of the pitch height is shown (1..16 = 1/16 .. full)
+; A square-root curve: quiet notes stay visible instead of vanishing.
+psg_vu_voltab:
+    DEFB 0,4,6,7,8,9,10,11,12,12,13,14,14,15,15,16 ; (entry 0 not used)
+    ENDIF
 
 
 ; *********************************************************************
-
-ORG 0x3D00          ; The Vector Table at 0x3D00
-DEFS 257, 0x3E      ; 257 bytes of 0x39.  (When IM 2 fires we jump to 0x3939)
-
+ORG $3D00               ; The Vector Table at 0x3D00 (gets around speccys floating bus)
+DEFS 257,$3E            ; 257 bytes of 0x3E.  (When IM 2 fires we jump to 0x3E3E)
 ; *********************************************************************
-
-; Interrupt handler - 0x3939
-ORG 0x3E3E      
+ORG $3E3E               ; Interrupt handler - 0x3E3E
 MUSIC_INT_HANDLER:
-    JP  psg_isr  ; Does the EI & RETI
-
+    JP  psg_isr         ; (NOTE: jumps to ISR that will use RETI)
+; *********************************************************************
 
 ; ---------------------------------------------------------------
 	IF $ > $3fe0
 	.ERROR "CODE OVERLAPS"
 	ENDIF
 ;------------------------------------------------------------------------
+
+
 
 
 

@@ -59,7 +59,9 @@
 #include "Z80Bus.h"
 #include "SnapZ80.h"
 #include "PacketTypes.h"
-
+#include "PsgPlayer.h"
+//#include "AyFile.h"
+#include "pin.h"
 
 void setup() {
   // *************************************************************************************
@@ -180,7 +182,10 @@ void loop() {
   char extension[4];
   uint8_t amount =pFile->getExtension(extension, sizeof(extension));
   Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START, ZX_SCREEN_ATTR_SIZE, COL::BLACK_BLACK);
-  if (amount==3) {
+  //if (amount == 2 && strcasecmp(extension, "ay") == 0) { 
+  //   handleAyFile(pFile);  
+ // } else
+  if (amount==3) {  
     if (strcasecmp(extension, "scr") == 0) {
       handleScrFile(pFile);
       Menu::currentFileIndex++;   // after viewing - move to next screenshot file (menu clamps)
@@ -188,7 +193,10 @@ void loop() {
       handleSnaFile(pFile);
     } else if (strcasecmp(extension, "z80") == 0) {
       handleZ80File(pFile);
-    } else{ //} if (strcasecmp(extension, "txt") == 0) {
+    } //else if (strcasecmp(extension, "psg") == 0) {
+    // PsgPlayer::play(pFile); // NOTE:  THIS WORKS AND INCLUDES VU METER (BUT REPLACING WITH AY PLAYER - NOT READY YET)
+   // }
+    else { //} if (strcasecmp(extension, "txt") == 0) {
       handleTxtFile(pFile);
     }
   }
@@ -349,6 +357,142 @@ void handleZ80File(FatFile* pFile) {
     showLoadError(pFile, &headerInfo);
   }
 }
+
+// ---------------------
+// AY PLAYBACK IN PROGRESS (80% DONE) !
+
+// .AY FILE  (beeper tunes - the tune's own Z80 code runs natively, launched exactly like a game)
+// ---------------------
+
+#if 0
+
+void showAyError(const __FlashStringHelper* msg) {
+  Utils::clearScreen(COL::BLACK_WHITE);
+  Utils::clearTopBar(COL::FLASH_RED_WHITE);
+  Draw::text_P(0, 0, F("AY Error:"));
+  Draw::text_P(0, 20, msg);
+  Menu::waitForAnyKey();
+}
+
+
+
+// File info + song.  selecting = true: the song chooser; false: what stays on screen while it plays.
+void drawAyInfo(FatFile* pFile, const AyFile::Tune& tune, bool selecting) {
+  const uint16_t mark = BufferManager::getMark();
+  char* buf = (char*)BufferManager::allocate(40);
+ 
+  Utils::clearScreen(COL::BLACK_WHITE);
+  AyFile::getText(pFile, AyFile::MISC_PTR, buf, 40);    Draw::text(0, 8, buf);    // e.g. game + copyright
+  AyFile::getText(pFile, AyFile::AUTHOR_PTR, buf, 40);  Draw::text(0, 20, buf);   // author
+  if (tune.numSongs > 1) {
+    Draw::text_P(0, 44, F("Song"));
+    itoa(tune.song + 1, buf, 10);
+    char* p = buf + strlen(buf);
+    *p++ = '/';
+    itoa(tune.numSongs, p, 10);
+    Draw::text(30, 44, buf);                                                        // "3/7"
+  }
+  AyFile::getText(pFile, tune.entry, buf, 40);          Draw::text(0, 56, buf);     // song name
+  if (selecting) Draw::text_P(0, 100, F("Q/A choose  ENTER play  SPACE back"));
+  else {
+#if AY_KEY_EXIT
+    Draw::text_P(0, 100, F("Any key or the button: exit"));
+#else
+    Draw::text_P(0, 100, F("Pause button: menu / exit"));
+#endif
+  }
+  BufferManager::freeToMark(mark);
+}
+ 
+#if AY_KEY_EXIT
+// Starts the tune, then waits for an exit request and returns to the file browser.
+void launchAy(Z80Registers* regs, const uint8_t* damagedScreenBytes, uint8_t allocMark) {
+  Menu::waitForRelease();
+  Z80Bus::executeSnapshot(regs);
+  restoreCorruptedScreenBytes(damagedScreenBytes);
+  BufferManager::freeToMark(allocMark);
+ 
+  // Exit request = the interface button, or the driver stub parking itself in a HALT that never
+  // ends (it saw a Spectrum key).  While a tune runs, HALT goes high at least once every 20ms
+  // (each 50Hz frame), so "HALT stayed low for 64ms" means parked.  Beeper tunes never HALT.
+  bool parked = false;
+  while (!parked && !(Utils::readJoystick() & (INPUT_FIRE2 | INPUT_SELECT))) {
+    const uint32_t t = millis();
+    while (!digitalReadFast(Pin::Z80_HALT) && !parked) parked = (millis() - t > 64);
+  }
+ 
+  // Back to the file browser with the same NMI hijack the pause menu uses (stock ROM idles in its
+  // NMI, we swap to the SNA ROM and its hook dumps the registers and mutes the AY).  We are not
+  // resuming the tune, so the dump is simply drained and thrown away.
+  digitalWriteFast(Pin::Z80_NMI, LOW);
+  digitalWriteFast(Pin::Z80_NMI, HIGH);
+  delayMicroseconds(25);
+  Z80Bus::setSnaRom();
+  delayMicroseconds(25);
+  const uint16_t mark = BufferManager::getMark();
+  Utils::storeZ80States();
+  BufferManager::freeToMark(mark);
+  Z80Bus::setStackCommand(0xFFFF);        // the menu's usual stack
+  Z80Bus::SetBorderColour(0);             // the border meter may have left a colour behind
+}
+#else
+#define launchAy launchSnapshot           // exactly the path games use
+#endif
+ 
+void handleAyFile(FatFile* pFile) {
+  AyFile::Tune tune;
+  if (!AyFile::parse(pFile, tune, AyFile::FIRST_SONG)) {
+    showAyError(F("Not a valid AY file"));
+    return;
+  }
+ 
+  Menu::waitForRelease();                 // the ENTER that opened the file
+  if (tune.numSongs > 1) {                // song chooser:  Q/A or joystick up/down, ENTER/fire = play
+    for (;;) {
+      drawAyInfo(pFile, tune, true);
+      uint8_t joy, key;
+      do {
+        joy = Utils::readJoystick();
+        key = Z80Bus::getKeyboard();
+      } while (!(joy & 0x5C) && !key);
+      if (key == ' ') { Menu::waitForRelease(); return; }
+      if ((joy & 0x50) || key == 0x0D) break;
+      uint8_t song = tune.song;
+      if (key == 'Q' || (joy & 0x08)) song = song ? song - 1 : tune.numSongs - 1;
+      else if (key == 'A' || (joy & 0x04)) song = (song + 1 < tune.numSongs) ? song + 1 : 0;
+      AyFile::parse(pFile, tune, song);
+      Menu::waitForRelease();
+    }
+  }
+ 
+  // Same as .SNA/.Z80: move the Z80 stack into screen memory BEFORE overwriting RAM.
+  Z80Bus::setStackCommand(ZX_SCREEN_ADDRESS_START + TEMP_STACK_SIZE);
+ 
+  uint16_t mark = BufferManager::getMark();
+  Z80Registers* regs = (Z80Registers*)BufferManager::allocate(sizeof(Z80Registers));
+  regs->Z80Snapshot = true;               // PC is passed in, not popped from the stack
+ 
+  uint8_t  damagedScreenBytes[TEMP_STACK_SIZE];
+  uint16_t pc;
+  if (!AyFile::loadIntoZ80(pFile, tune, damagedScreenBytes, &pc)) {
+    BufferManager::freeToMark(mark);
+    Z80Bus::setStackCommand(0xFFFF);      // back to the menu's usual stack
+    showAyError(F("AY load error"));
+    return;
+  }
+  if (!tune.screenUsed) drawAyInfo(pFile, tune, false);   // RAM was cleared: redraw the info page
+ 
+  uint8_t hdr[27];
+  AyFile::buildSnaHeader(tune, hdr);
+  static_assert(sizeof(SNAHeader) == 27, "SNAHeader must be the 27 byte .SNA header layout");
+  memcpy((void*)&regs->header, hdr, sizeof(hdr));
+  regs->pc_lo = (uint8_t)(pc & 0xFF);
+  regs->pc_hi = (uint8_t)(pc >> 8);
+ 
+  launchAy(regs, damagedScreenBytes, mark);
+}
+
+#endif
 
 // ---------------------
 // .TXT FILE

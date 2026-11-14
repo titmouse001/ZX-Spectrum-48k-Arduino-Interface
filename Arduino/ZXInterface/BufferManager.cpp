@@ -12,7 +12,8 @@ uint16_t poolOffset = 0;
 uint16_t poolOffsetLastMax = 0;  // BEBUG ONLY
 #endif
 
-uint8_t* allocate(size_t size) {
+//uint8_t* allocate(size_t size) {
+uint8_t* allocate(uint16_t size) {
 
 #ifdef _DEBUG_POOL_SIZE_ENABLED_
   if (poolOffset + size > POOL_SIZE) {
