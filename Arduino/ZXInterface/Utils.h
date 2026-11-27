@@ -78,7 +78,8 @@ void delay16(uint16_t ms);
 void searchAndDisplayGraphics();
 void streamZ80ToFile(FatFile& f, uint16_t addr, uint16_t size);
 void playClick();
-bool loadBmpToScreen(const char* filename);   // 256x192 1-bit BMP only
+//bool loadBmpToScreen(const char* filename);   // 256x192 1-bit BMP only
+bool loadBmpToScreen(FatFile& file) ;
 
 /* unused so far...
 void joinBits(byte* output, uint8_t input, uint16_t bitWidth, uint16_t bitPosition);

@@ -62,6 +62,7 @@ namespace COL {
 
     //                <BRIGHT>_PAPER_INK
     constexpr uint8_t BLACK_WHITE = Attr(BLACK, WHITE);
+    constexpr uint8_t WHITE_BLACK = Attr(WHITE, BLACK);
     constexpr uint8_t BLACK_GREEN = Attr(BLACK, GREEN);
     constexpr uint8_t BLACK_MAGENTA = Attr(BLACK, MAGENTA);
     constexpr uint8_t BLACK_BLUE = Attr(BLACK, BLUE);

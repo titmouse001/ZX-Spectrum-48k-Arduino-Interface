@@ -195,6 +195,10 @@ void loop() {
       handleZ80File(pFile);
     } else if (strcasecmp(extension, "psg") == 0) {
       PsgPlayer::play(pFile); // NOTE:  THIS WORKS AND INCLUDES VU METER (BUT REPLACING WITH AY PLAYER - NOT READY YET)
+    } else if (strcasecmp(extension, "bmp") == 0) {
+      // Sketch uses 30572 bytes (99%) of program storage space. Maximum is 30720 bytes.
+      Utils::loadBmpToScreen(*pFile);
+      Menu::waitForAnyKey();
     }
     else { //} if (strcasecmp(extension, "txt") == 0) {
       handleTxtFile(pFile);

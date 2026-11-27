@@ -439,7 +439,7 @@ uint16_t Utils::zx_spectrum_screen_address(uint8_t x, uint8_t y) {
 uint16_t Utils::zx_spectrum_screen_address(uint8_t y) {
     uint8_t hi = 0x40 | ((y & 0xC0) >> 3) | (y & 0x07);
     uint8_t lo = (y & 0x38) << 2;
-    return (uint16_t)lo | ((uint16_t)hi << 8);
+    return (static_cast<uint16_t>(hi) << 8) | static_cast<uint16_t>(lo) ;
 }
 
 void Utils::clearTopBar(uint8_t col) {
@@ -455,12 +455,36 @@ void Utils::streamZ80ToFile(FatFile& f, uint16_t addr, uint16_t size) {
   Z80Bus::endBulkRead();
 }
 
+// optimsed for 256x192 only (1bit) - !!!NO ROOM LET IN FLASH 168 bytes left to play with!!!!
+bool Utils::loadBmpToScreen(FatFile& file) {
+  uint8_t hdr[54]; // todo alloc (dynamic mem at 70% - grab it back if needed!)
+  file.read(hdr, 54);                // read BITMAPFILEHEADER + BITMAPINFOHEADER
+  uint32_t dataOffset = *(uint32_t*)&hdr[10];
+  int32_t  height     = *(int32_t*)&hdr[22];
+  // HARD FUDGE : width is always 256, bitCnt is always 1
+  file.seekSet(dataOffset);   // skip palette/header bytes
+  Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START, ZX_SCREEN_ATTR_SIZE, COL::WHITE_BLACK);
+  constexpr uint8_t ROW_BYTES = 32;  // 256/8
+  uint8_t row[ROW_BYTES];
+  bool bottomUp = (height > 0);
+  for (uint8_t y = 0; y < 192; y++) {
+    file.read(row, ROW_BYTES);
+    uint8_t imgY = bottomUp ? (191 - y) : y;
+    uint16_t zxAddr = zx_spectrum_screen_address(imgY); //zx_spectrum_screen_address(0, imgY);
+    Z80Bus::rleOptimisedTransfer(ROW_BYTES, zxAddr, row, CMD_Copy);
+  }
+  file.close();
+  return true;
+}
 
-// bool Utils::loadBmpToScreen(const char* filename) {
-//   FatFile& file = SdCardSupport::closeFile();
-//   SdCardSupport::reopenRoot();
 
-//   if (!file.open(filename, O_READ)) return false;
+// 1-bit
+// //bool Utils::loadBmpToScreen(const char* filename) {
+// bool Utils::loadBmpToScreen(FatFile& file) {
+//  // FatFile& file = SdCardSupport::closeFile();
+//  // SdCardSupport::reopenRoot();
+
+// //  if (!file.open(filename, O_READ)) return false;
 
 //   // ---- BITMAPFILEHEADER (14 bytes) ----
 //   uint8_t fh[14];
