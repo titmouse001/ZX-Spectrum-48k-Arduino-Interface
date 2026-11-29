@@ -123,8 +123,8 @@ uint8_t InGamePauseMenu::getSelectedMenuOption_Blocking(uint8_t& selectedIndex) 
   }
 }
 
-static const char slowMoText[] PROGMEM = "Low\0Med\0High\0Off";
-static const uint8_t slowMoIdx[4] = {0, 4, 8, 13}; 
+static const char slowMoText[] PROGMEM = "Off\0Low\0Med\0High";
+static const uint8_t slowMoIdx[4] = {0, 4, 8, 12}; 
 
 // ----------------------------------------------------------------------------------------------
 // HARDWARE SYNC: WATCHES /IORQ FOR A SAFE MOMENT TO BREAK IN USING NMI
@@ -188,10 +188,13 @@ bool InGamePauseMenu::process(uint8_t borderColour) {
   z80Registers->header.borderCol = borderColour; 
 
   //  Get filename before we destroy the shared working FatFile
-  static char cacheDirName[ZX_FILENAME_MAX_DISPLAY_LEN+1];
+  static char cacheDirName[ZX_FILENAME_MAX_DISPLAY_LEN + 1] = {0};  // todo alloc!
   if (cacheDirName[0] == '\0') {
-    uint8_t len = SdCardSupport::getFile().getDisplayName7(cacheDirName, ZX_FILENAME_MAX_DISPLAY_LEN);
-    cacheDirName[len - 4] = '\0';  // knock off the ".sna"
+      SdCardSupport::getFile().getDisplayName7(cacheDirName, ZX_FILENAME_MAX_DISPLAY_LEN);
+      char* ext = strrchr(cacheDirName, '.');
+      if (ext != nullptr) {
+          *ext = '\0';
+      }
   }
 
    // Save screen to scratch file
