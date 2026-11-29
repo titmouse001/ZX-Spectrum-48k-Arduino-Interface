@@ -2,14 +2,14 @@
 #define BUFFER_MANAGER_H
 
 #include <stdint.h>
-//#include <stddef.h>
 
-// Using 480 here is more than needed, we only really needs around 410 over a full lifetime
-constexpr uint16_t POOL_SIZE = 512;  
+constexpr uint16_t POOL_SIZE = (512);  
   
 namespace BufferManager {
   extern uint8_t pool[POOL_SIZE];
   extern uint16_t poolOffset;
+
+//#define  _DEBUG_POOL_SIZE_ENABLED_ 1
 
 #ifdef _DEBUG_POOL_SIZE_ENABLED_
   extern uint16_t poolOffsetLastMax;  // BEBUG ONLY

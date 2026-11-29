@@ -124,15 +124,10 @@ void setup() {
   Utils::waitForSDCard_Blocking();  // When blocking shows - "INSERT SD CARD"
 
 
-  //   Utils::loadBmpToScreen("TEST1.BMP");
-  // Utils::delay16(5000);   // let user see it for 2 seconds
-  // Utils::loadBmpToScreen("TEST2.BMP");
-  // Utils::delay16(5000);   // let user see it for 2 seconds
+ //unsigned long start = micros();
 
-  unsigned long start = micros();
-
-   uint16_t mark = BufferManager::getMark();
-   uint8_t *fontData = BufferManager::allocate(224+2);     // 32*7
+   //uint16_t mark = BufferManager::getMark();
+ //  uint8_t *fontData = BufferManager::allocate(224+2);     // 32*7
 
   //// fontData[0] = cmd_addr(CMD_Copy32x7WithFixedStride) >> 8;
   //// fontData[1] = cmd_addr(CMD_Copy32x7WithFixedStride) & 0xff;
@@ -190,15 +185,18 @@ void loop() {
       handleScrFile(pFile);
       Menu::currentFileIndex++;   // after viewing - move to next screenshot file (menu clamps)
     } else if (strcasecmp(extension, "sna") == 0) {
-      handleSnaFile(pFile);
+     handleSnaFile(pFile);
     } else if (strcasecmp(extension, "z80") == 0) {
       handleZ80File(pFile);
     } else if (strcasecmp(extension, "psg") == 0) {
       PsgPlayer::play(pFile); // NOTE:  THIS WORKS AND INCLUDES VU METER (BUT REPLACING WITH AY PLAYER - NOT READY YET)
     } else if (strcasecmp(extension, "bmp") == 0) {
       // Sketch uses 30572 bytes (99%) of program storage space. Maximum is 30720 bytes.
-      Utils::loadBmpToScreen(*pFile);
+      // -Ofast for all but 2 methods OFF
+      // Sketch uses 27576 bytes (89%) of program storage space. Maximum is 30720 bytes.
+     Utils::loadBmpToScreen(*pFile);
       Menu::waitForAnyKey();
+      Menu::waitForRelease();
     }
     else { //} if (strcasecmp(extension, "txt") == 0) {
       handleTxtFile(pFile);

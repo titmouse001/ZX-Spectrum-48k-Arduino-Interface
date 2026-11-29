@@ -46,7 +46,7 @@ constexpr uint16_t screen_width_offset = ZX_SCREEN_WIDTH_BYTES - (7 * PIX_INC);
  * Draws up to a full-width line of text (32 bytes per line). Text must be NULL-terminated and no longer
  * than 42 characters (font width is 6 pixels, screen width 256 pixels -> max 42 chars)
  */
-__attribute__((optimize("-Ofast"))) 
+//__attribute__((optimize("-Ofast"))) 
 void Draw::textLine(uint16_t destAddr, const char *message) {
 
     // stays for now - using it as a clear on null (need a new z80 clear/fill with stride)
@@ -60,7 +60,7 @@ void Draw::textLine(uint16_t destAddr, const char *message) {
     BufferManager::freeToMark(mark);
 }
 
-__attribute__((optimize("-Ofast"))) 
+//__attribute__((optimize("-Ofast"))) 
 void Draw::textLine(const char *message, uint8_t *workingData) {
     RenderFont::prepareTextGraphics(&workingData[4], message);
     Z80Bus::sendBytes(workingData, 4 + (SmallFont::FNT_BUFFER_SIZE * 7));  // 32x7 data + header

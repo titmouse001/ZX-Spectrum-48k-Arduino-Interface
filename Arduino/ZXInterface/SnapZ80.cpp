@@ -209,7 +209,9 @@ bool SnapZ80::checkZ80FileValidity(FatFile* pFile, Z80HeaderInfo* headerInfo) {
 }
 
 // Z80 format - Block decompression (supports the "ED ED [count] [value]" format)
-__attribute__((optimize("-Ofast")))
+//__attribute__((optimize("-Ofast")))
+//Sketch uses 29604 bytes (96%) of program storage space. Maximum is 30720 bytes.
+//Sketch uses 28068 bytes (91%) of program storage space. Maximum is 30720 bytes.
 void SnapZ80::decodeRLE_core(FatFile *pFile, uint16_t sourceLengthLimit, uint16_t currentAddress) {
 
 	constexpr uint16_t PAYLOAD_SIZE = 255;
@@ -314,7 +316,9 @@ void SnapZ80::sendRawBytes_core(FatFile* pFile, uint16_t length, uint16_t curren
   BufferManager::freeToMark(mark);
 }
 
-__attribute__((optimize("-Ofast")))
+//__attribute__((optimize("-Ofast")))
+// Sketch uses 30468 bytes (99%) of program storage space. Maximum is 30720 bytes.
+// Sketch uses 29604 bytes (96%) of program storage space. Maximum is 30720 bytes.
 BlockReadResult SnapZ80::readAndWriteBlock(FatFile *pFile) {
 	
 	constexpr uint16_t UNCOMPRESSED_FLAG = 0xFFFF;

@@ -31,7 +31,9 @@ void Z80Bus::setStockRom() {
   digitalWriteFast(Pin::ROM_HALF, HIGH);  // HIGH = Stock ROM
 }
 
-__attribute__((optimize("-Ofast")))
+//__attribute__((optimize("-Ofast")))
+//Sketch uses 27680 bytes (90%) of program storage space. Maximum is 30720 bytes.
+//Sketch uses 27576 bytes (89%) of program storage space. Maximum is 30720 bytes.
 void Z80Bus::sendBytes8(uint8_t* data, uint8_t size) {
   for (uint8_t i=0; i < size; i++) {
     waitHalt_syncWithZ80();
@@ -47,7 +49,9 @@ void Z80Bus::sendByte(uint8_t* byte) {
 }
 
 
-__attribute__((optimize("-Ofast")))
+__attribute__((optimize("-Ofast")))  // keep 16bytes larger with default !!!!
+//Sketch uses 27576 bytes (89%) of program storage space. Maximum is 30720 bytes.
+// without!!! - Sketch uses 27592 bytes (89%) of program storage space. Maximum is 30720 bytes.
 void Z80Bus::sendBytes(uint8_t* data, uint16_t size) {
   for (uint16_t i=0; i < size; i++) {
     waitHalt_syncWithZ80();
@@ -55,8 +59,6 @@ void Z80Bus::sendBytes(uint8_t* data, uint16_t size) {
     triggerZ80NMI();
   }
 }
-
-
 
 // Supports snapshot header loading (called just before game start)
 void Z80Bus::sendSnaHeader(Z80Registers* regs) {
@@ -178,7 +180,9 @@ void Z80Bus::transferSnaData(FatFile* pFile, bool borderLoadingEffect, uint8_t s
  * Transfers data using look-ahead RLE. If beneficial, sends RLE blocks via fast Z80 fill
  * commands (PUSH fills 2 bytes/instruction); otherwise sends raw bytes.
  */
-__attribute__((optimize("-Ofast"))) 
+ __attribute__((optimize("-Ofast")))  // KEEP only adds 120bytes
+// Sketch uses 27576 bytes (89%) of program storage space. Maximum is 30720 bytes.
+// without - Sketch uses 27456 bytes (89%) of program storage space. Maximum is 30720 bytes.
 void Z80Bus::rleOptimisedTransfer(uint8_t input_len, uint16_t addr, uint8_t* input, const uint8_t cmd) {
 
 #if 0

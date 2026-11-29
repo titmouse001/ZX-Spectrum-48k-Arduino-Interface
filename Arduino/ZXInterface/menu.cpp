@@ -43,7 +43,7 @@ FatFile* Menu::handleMenu() {
   while (true) {
 
 #ifdef _DEBUG_POOL_SIZE_ENABLED_
-    Utils::clearScreen(MENU_TEXT_COLOUR);
+    //Utils::clearScreen(MENU_TEXT_COLOUR);
     char _c[8];
     itoa(BufferManager::poolOffsetLastMax, _c, 10);
     Draw::text(0, 0, _c);

@@ -2357,7 +2357,7 @@ VU_WIDTH      EQU 6         ; cells (attribute bytes) per bar
 VU_BOTTOM_ROW EQU 21        ; row of the lowest cell
 VU_LEVELS     EQU 15        ; cells per bar
 VU_DECAY      EQU 12        ; MAX fall per frame in 1/16 cells (8 = half a cell/frame)
-VU_HOLD       EQU 25        ; frames a dim ghost peak stays after the bar fell (50 = 1s)
+VU_HOLD       EQU 15        ; frames a dim ghost peak stays after the bar fell (50 = 1s)
 VU_CELL1      EQU $5800 + VU_BOTTOM_ROW*32 + VU_COL0    ; attr address of bar A cell 1
 VU_GREEN      EQU $60       ; bright, paper green  (cells 1-9)
 VU_YELLOW     EQU $70       ; bright, paper yellow (cells 10-12)
