@@ -116,59 +116,11 @@ void setup() {
     }
   }
 
-
-  
   // Display the version (remove sd card to view version)
   Utils::clearScreen(COL::CYAN_BLACK);
   Draw::text_P(256 - 24, 192 - 8, F(VERSION));
   Utils::waitForSDCard_Blocking();  // When blocking shows - "INSERT SD CARD"
-
-
- //unsigned long start = micros();
-
-   //uint16_t mark = BufferManager::getMark();
- //  uint8_t *fontData = BufferManager::allocate(224+2);     // 32*7
-
-  //// fontData[0] = cmd_addr(CMD_Copy32x7WithFixedStride) >> 8;
-  //// fontData[1] = cmd_addr(CMD_Copy32x7WithFixedStride) & 0xff;
-  //// fontData[2] = 16384 >> 8;
-  //// fontData[3] = 16384 & 0xFF;
-  ////  Draw::textLine3("ABCDEFGHIJKLMNOPQSRTUVWXYZ0123456789!()&*%" , fontData);
-  ////   Utils::delay16(2000);
-
-//    fontData[0] = cmd_addr(CMD_Copy32x7WithFixedStride) >> 8;
-//    fontData[1] = cmd_addr(CMD_Copy32x7WithFixedStride) & 0xff;
-//    fontData[2] = 16384 >> 8;
-//    fontData[3] = 16384 & 0xFF;
-//    for (uint8_t i=0; i<50;i ++) {
-//      Draw::textLine3("ABCDEFGHIJKLMNOPQSRTUVWXYZ0123456789!()&*%" , fontData);
-//     }
-//     BufferManager::freeToMark(mark);
-
-//    unsigned long duration = micros() - start;
-
-//     Utils::clearScreen(COL::BRIGHT_BLACK_WHITE);
-//     char _c[8];
-//     itoa(duration, _c, 10);
-//     Draw::text(0, 0, _c);
-
-
-//  Utils::delay16(2000);
-
-
-//     start = micros();
-//   for (uint8_t i=0; i<50;i ++) {
-//    Draw::textLineOLD(0, "ABCDEFGHIJKLMNOPQSRTUVWXYZ0123456789!()&*%");
-//   }
-
-//   duration = micros() - start;
-
-//     Utils::clearScreen(COL::BRIGHT_BLACK_WHITE);    
-//     itoa(duration, _c, 10);
-//     Draw::text(0, 0, _c);
-//  Utils::delay16(5000);
-
-
+  debug();
 }
 
 void loop() {
@@ -183,18 +135,15 @@ void loop() {
   if (amount==3) {  
     if (strcasecmp(extension, "scr") == 0) {
       handleScrFile(pFile);
-      Menu::currentFileIndex++;   // after viewing - move to next screenshot file (menu clamps)
+      Menu::currentFileIndex++; 
     } else if (strcasecmp(extension, "sna") == 0) {
      handleSnaFile(pFile);
     } else if (strcasecmp(extension, "z80") == 0) {
       handleZ80File(pFile);
     } else if (strcasecmp(extension, "psg") == 0) {
-      PsgPlayer::play(pFile); // NOTE:  THIS WORKS AND INCLUDES VU METER (BUT REPLACING WITH AY PLAYER - NOT READY YET)
+      PsgPlayer::play(pFile);
     } else if (strcasecmp(extension, "bmp") == 0) {
-      // Sketch uses 30572 bytes (99%) of program storage space. Maximum is 30720 bytes.
-      // -Ofast for all but 2 methods OFF
-      // Sketch uses 27576 bytes (89%) of program storage space. Maximum is 30720 bytes.
-     Utils::loadBmpToScreen(*pFile);
+      Utils::loadBmpToScreen(*pFile);
       Menu::waitForAnyKey();
       Menu::waitForRelease();
     }
@@ -450,6 +399,54 @@ void handleTxtFile(FatFile* pFile) {
 
   BufferManager::freeToMark(mark);
   Menu::waitForRelease();
+}
+
+void debug() {
+  
+ //unsigned long start = micros();
+
+   //uint16_t mark = BufferManager::getMark();
+ //  uint8_t *fontData = BufferManager::allocate(224+2);     // 32*7
+
+  //// fontData[0] = cmd_addr(CMD_Copy32x7WithFixedStride) >> 8;
+  //// fontData[1] = cmd_addr(CMD_Copy32x7WithFixedStride) & 0xff;
+  //// fontData[2] = 16384 >> 8;
+  //// fontData[3] = 16384 & 0xFF;
+  ////  Draw::textLine3("ABCDEFGHIJKLMNOPQSRTUVWXYZ0123456789!()&*%" , fontData);
+  ////   Utils::delay16(2000);
+
+//    fontData[0] = cmd_addr(CMD_Copy32x7WithFixedStride) >> 8;
+//    fontData[1] = cmd_addr(CMD_Copy32x7WithFixedStride) & 0xff;
+//    fontData[2] = 16384 >> 8;
+//    fontData[3] = 16384 & 0xFF;
+//    for (uint8_t i=0; i<50;i ++) {
+//      Draw::textLine3("ABCDEFGHIJKLMNOPQSRTUVWXYZ0123456789!()&*%" , fontData);
+//     }
+//     BufferManager::freeToMark(mark);
+
+//    unsigned long duration = micros() - start;
+
+//     Utils::clearScreen(COL::BRIGHT_BLACK_WHITE);
+//     char _c[8];
+//     itoa(duration, _c, 10);
+//     Draw::text(0, 0, _c);
+
+
+//  Utils::delay16(2000);
+
+
+//     start = micros();
+//   for (uint8_t i=0; i<50;i ++) {
+//    Draw::textLineOLD(0, "ABCDEFGHIJKLMNOPQSRTUVWXYZ0123456789!()&*%");
+//   }
+
+//   duration = micros() - start;
+
+//     Utils::clearScreen(COL::BRIGHT_BLACK_WHITE);    
+//     itoa(duration, _c, 10);
+//     Draw::text(0, 0, _c);
+//  Utils::delay16(5000);
+
 }
 
 

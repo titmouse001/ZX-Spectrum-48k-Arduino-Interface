@@ -15,7 +15,8 @@ enum Button_t {
     BUTTON_MENU,
     BUTTON_ADVANCE,
     BUTTON_PAGE_UP,
-    BUTTON_PAGE_DOWN
+    BUTTON_PAGE_DOWN,
+    BUTTON_PAGE_OTHER
   };
   enum MenuAction_t {
     ACTION_NONE,

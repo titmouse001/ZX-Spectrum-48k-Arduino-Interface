@@ -383,7 +383,8 @@ Menu::Button_t Menu::getButton() {
     case 'O': return BUTTON_PAGE_UP;
     case 'P': return BUTTON_PAGE_DOWN;
     case 0x0D: return BUTTON_MENU;   // 0x0D=enter
-    default: return BUTTON_NONE;
+    case  0 : return BUTTON_NONE;
+    default: return BUTTON_PAGE_OTHER;
   } 
 }
 

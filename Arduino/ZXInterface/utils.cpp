@@ -9,6 +9,7 @@
 #include "PacketTypes.h"
 #include "pin.h"
 #include "constants.h"
+#include "bmp.h"
 
 
 void Utils::playClick() {
@@ -457,12 +458,7 @@ void Utils::streamZ80ToFile(FatFile& f, uint16_t addr, uint16_t size) {
   Z80Bus::endBulkRead();
 }
 
-
-//----
-
-// optimsed for 256x192 only (1bit) - !!!NO ROOM LET IN FLASH 168 bytes left to play with!!!!
-//Sketch uses 27576 bytes (89%) of program storage space. Maximum is 30720 bytes.
-//Sketch uses 28480 bytes (92%) of program storage space. Maximum is 30720 bytes.
+// optimsed for 256x192 only (1bit) 
 __attribute__((optimize("-Ofast")))
 bool Utils::loadBmpToScreen(FatFile& file) {
 
@@ -470,10 +466,19 @@ bool Utils::loadBmpToScreen(FatFile& file) {
 
   Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START, ZX_SCREEN_ATTR_SIZE, COL::WHITE_BLACK);
   
-  uint8_t hdr[54]; // todo alloc (dynamic mem at 70% - grab it back if needed!)
-  file.read(hdr, 54);                // read BITMAPFILEHEADER + BITMAPINFOHEADER
-  uint32_t dataOffset = *(uint32_t*)&hdr[10];
-  int32_t  height     = *(int32_t*)&hdr[22];
+  uint16_t mark = BufferManager::getMark();
+  BmpHeader* hdr = reinterpret_cast<BmpHeader*>(BufferManager::allocate(sizeof(BmpHeader)));
+  file.read(reinterpret_cast<uint8_t*>(hdr), sizeof(BmpHeader));
+  const uint32_t dataOffset = hdr->file.bfOffBits;
+  const int32_t  height     = hdr->info.biHeight;
+  
+  // uint16_t mark = BufferManager::getMark();
+  // uint8_t* hdr = (uint8_t*)BufferManager::allocate(54);
+  // //uint8_t hdr[54]; 
+
+  //file.read(hdr, 54);                // read BITMAPFILEHEADER + BITMAPINFOHEADER
+  //uint32_t dataOffset = *(uint32_t*)&hdr[10];
+  //int32_t  height     = *(int32_t*)&hdr[22];
   // HARD FUDGE : width is always 256, bitCnt is always 1
   file.seekSet(dataOffset);   // skip palette/header bytes
 
@@ -486,23 +491,19 @@ bool Utils::loadBmpToScreen(FatFile& file) {
     file.read(row, ROW_BYTES);
     const uint8_t imgY = bottomUp ? static_cast<uint8_t>(191 - y) : y;
     const uint16_t zxAddr = zx_spectrum_screen_address(imgY);
-
     packet.dest_addr_high = static_cast<uint8_t>(zxAddr >> 8);
     packet.dest_addr_low  = static_cast<uint8_t>(zxAddr & 0xFF);
-
     Z80Bus::sendBytes8(reinterpret_cast<uint8_t*>(&packet), sizeof(packet));
     Z80Bus::sendBytes8(row, ROW_BYTES);
   }
 
   file.close();
-
+  BufferManager::freeToMark(mark);
   // was "188" now "155"
 //  uint32_t duration = millis() - start; 
 //  char _c[8];
 //  itoa(duration, _c, 10);
 //  Draw::text(0, 0, _c);
-
-
   return true;
 }
 

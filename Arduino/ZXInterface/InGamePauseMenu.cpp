@@ -105,15 +105,17 @@ uint8_t InGamePauseMenu::getSelectedMenuOption_Blocking(uint8_t& selectedIndex) 
         lastButton = currentButton;
 
         if (currentButton == Menu::BUTTON_ADVANCE && selectedIndex < EXIT) {
+          Utils::playClick();
           Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START + ((selectedIndex + HIGHLIGHT_OFFSET) * 32),
                                   32, COL::BRIGHT_BLACK_WHITE);
           selectedIndex++;
-        } else if (currentButton == Menu::BUTTON_BACK &&
-                   selectedIndex > RESUME) {
+        } else if (currentButton == Menu::BUTTON_BACK && selectedIndex > RESUME) {
+          Utils::playClick();
           Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START + ((selectedIndex + HIGHLIGHT_OFFSET) * 32),
                                   32, COL::BRIGHT_BLACK_WHITE);
           selectedIndex--;
         } else if (currentButton == Menu::BUTTON_MENU) {
+          Utils::playClick();
           return selectedIndex;
         }
       }
@@ -332,6 +334,7 @@ int16_t InGamePauseMenu::readNumericInput_Blocking(uint8_t maxDigits, int xPos, 
       if (key != prevKey) {
         prevKey = key;
         if (key != 0) {
+          Utils::playClick();
           if (key == 0x20) { // CANCEL key (Space) - Exit immediately
             BufferManager::freeToMark(mark);
             return -1;
