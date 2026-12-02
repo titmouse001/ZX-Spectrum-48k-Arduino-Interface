@@ -37,16 +37,14 @@
 
 // see README.MD for more info
 
-//Sketch uses 27500 bytes (89%) of program storage space. Maximum is 30720 bytes.
-//Global variables use 1392 bytes (67%) of dynamic memory, leaving 656 bytes for local variables. Maximum is 2048 bytes.
-//Sketch uses 27804 bytes (90%) of program storage space. Maximum is 30720 bytes.
-//Global variables use 1388 bytes (67%) of dynamic memory, leaving 660 bytes for local variables. Maximum is 2048 bytes.
-//Sketch uses 28042 bytes (91%) of program storage space. Maximum is 30720 bytes.
-//Global variables use 1388 bytes (67%) of dynamic memory, leaving 660 bytes for local variables. Maximum is 2048 bytes.
+// last mem use was :
+//Sketch uses 28800 bytes (93%) of program storage space. Maximum is 30720 bytes.
+//Global variables use 1436 bytes (70%) of dynamic memory, leaving 612 bytes for local variables. Maximum is 2048 bytes.
 
 // -mcall-prologues
 
 #include <Arduino.h>
+//#include <stdlib.h>
 //#include <avr/wdt.h>
 //#include <EEPROM.h>
 
@@ -62,6 +60,10 @@
 #include "PsgPlayer.h"
 #include "AySna.h"
 #include "pin.h"
+
+// AY tune prompt is shown after selecting a multi-song .AY file.
+int16_t selectAyTune_Blocking(uint16_t songCount, uint16_t defaultSong);
+void handleAyStream(FatFile* pFile, int16_t songNumber);
 
 void setup() {
   // *************************************************************************************
@@ -130,7 +132,13 @@ void loop() {
   uint8_t amount =pFile->getExtension(extension, sizeof(extension));
   Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START, ZX_SCREEN_ATTR_SIZE, COL::BLACK_BLACK);
   if (amount == 2 && strcasecmp(extension, "ay") == 0) {
-    handleAyStream(pFile);
+    const uint16_t songCount = AySna::peekSongCount(pFile);
+    const uint16_t defaultSong = AySna::peekDefaultSong(pFile);
+    int16_t songNumber = -1;
+    if (songCount > 1) {
+      songNumber = selectAyTune_Blocking(songCount, defaultSong);
+    }
+    handleAyStream(pFile, songNumber);
   } else
   if (amount==3) {  
     if (strcasecmp(extension, "scr") == 0) {
@@ -218,18 +226,78 @@ void launchSnapshot(Z80Registers* regs, const uint8_t* damagedScreenBytes, uint8
   Z80Bus::setSnaRom();
 }
 
+// fudge here for now
+int16_t selectAyTune_Blocking(uint16_t songCount, uint16_t defaultSong) {
+  constexpr int TITLE_X = 80;
+  constexpr int TITLE_Y = 48;
+  constexpr int INFO_X = 88;
+  constexpr int INFO_Y = 80;
+  constexpr int EXIT_INFO_Y = 120;
 
-// AY is expanded directly into Spectrum RAM. No temporary .SNA is written.
-void handleAyStream(FatFile* pFile) {
+  if (songCount < 2) return -1;
+  if (defaultSong < 1 || defaultSong > songCount) defaultSong = 1;
+
+  uint16_t selectedSong = defaultSong;
+  char selectedText[3+1+1+1]; // (+1 skip char), (+1 '/'), (+1 null)
+  char* countText = &selectedText[0];  // reused
+  itoa((int)songCount, countText, 10);
+
+  Menu::waitForRelease();
+  while (Z80Bus::getKeyboard() != 0) {
+    Utils::delay16(20);
+  }
+
+  Utils::clearScreen(COL::BLACK_WHITE);
+  Draw::text_P(TITLE_X, TITLE_Y, F("SELECT TUNE:"));
+  Draw::text(TITLE_X + (13*8), TITLE_Y, countText);
+  Draw::text_P(INFO_X, INFO_Y, F("Q/A & ENTER=Play"));
+  Draw::text_P(32, EXIT_INFO_Y, F("(NOTE:Interface button exits player)"));
+
+  uint8_t previousKey = 0;
+  while (true) {
+    itoa((int)(selectedSong+1000), selectedText, 10);  // zero-pad hack (&selectedText[1] to use now)
+    selectedText[4]='/';
+    selectedText[5]='\0';
+    Draw::text(TITLE_X+(10*8), TITLE_Y, selectedText+1); // +1 to skip +1000 hack
+   // const uint8_t key = Z80Bus::getKeyboard();
+    Menu::Button_t key = Menu::getButton();
+
+    if (key == Menu::ACTION_NONE) {
+      previousKey = 0;
+    } else if (key != previousKey) {
+      previousKey = key;
+      if (key ==Menu::BUTTON_BACK || key ==Menu::BUTTON_PAGE_DOWN ) {  //Q
+        if (selectedSong < songCount) ++selectedSong;
+      } else if (key == Menu::BUTTON_ADVANCE  || key ==Menu::BUTTON_PAGE_UP   ) {  //A
+        if (selectedSong > 1) --selectedSong;
+      } else if (key ==  Menu::BUTTON_MENU) {  // ENTER: play the displayed tune
+       // while (Z80Bus::getKeyboard() != 0) Utils::delay16(20);
+        Menu::waitForRelease();
+        return (int16_t)selectedSong;
+      } else {
+        Utils::delay16(20);
+        continue;
+      }
+      Utils::playClick();
+    }
+    Utils::delay16(20);
+  }
+}
+
+
+// AY is converted and then loaded into Speccy via existing .SNA routines
+void handleAyStream(FatFile* pFile, int16_t songNumber) {
   Z80Bus::setStackCommand(ZX_SCREEN_ADDRESS_START + TEMP_STACK_SIZE);
 
   uint16_t mark = BufferManager::getMark();
   Z80Registers* regs = (Z80Registers*)BufferManager::allocate(sizeof(Z80Registers));
   uint8_t damagedScreenBytes[TEMP_STACK_SIZE];
 
-  if (AySna::streamToSpectrum(pFile, regs, damagedScreenBytes)) {
+  if (AySna::streamToSpectrum(pFile, regs, damagedScreenBytes, songNumber)) {
     launchSnapshot(regs, damagedScreenBytes, mark);
+    AySna::stop();  // retained to clear the loader's active-song status
   } else {
+    AySna::stop();
     BufferManager::freeToMark(mark);
     Z80Bus::setStackCommand(0xFFFF);
     Utils::clearScreen(COL::BLACK_WHITE);

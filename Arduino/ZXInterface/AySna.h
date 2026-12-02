@@ -7,8 +7,11 @@ class FatFile;
 struct Z80Registers;
 
 namespace AySna {
-bool streamToSpectrum(FatFile* ay, Z80Registers* regs,
-                      uint8_t damagedScreenBytes[3]);
+uint16_t peekSongCount(FatFile* ay);
+uint16_t peekDefaultSong(FatFile* ay);
+bool streamToSpectrum(FatFile* ay, Z80Registers* regs, uint8_t damagedScreenBytes[3], int16_t songNumber = -1);
+uint16_t getSongCount();
+void stop();
 }
 
 #endif

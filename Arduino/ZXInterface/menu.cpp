@@ -372,8 +372,8 @@ Menu::Button_t Menu::getButton() {
   const uint8_t joy = Utils::readJoystick();
   // bits "XsfFUDLR"
   if (joy & (0x10 | 0x40)) return BUTTON_MENU;
-  if (joy & 0x01) return BUTTON_PAGE_UP;     // Joy left
-  if (joy & 0x02) return BUTTON_PAGE_DOWN;   // Joy Right
+  if (joy & 0x01) return BUTTON_PAGE_DOWN;     // Joy left
+  if (joy & 0x02) return BUTTON_PAGE_UP;   // Joy Right
   if (joy & 0x04) return BUTTON_ADVANCE;     // Joy Down
   if (joy & 0x08) return BUTTON_BACK;        // Joy UP
 

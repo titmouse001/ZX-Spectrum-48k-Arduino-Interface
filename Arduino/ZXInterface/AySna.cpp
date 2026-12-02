@@ -21,10 +21,10 @@
 namespace {
 
 constexpr uint16_t RAM_START = 0x4000;
-constexpr uint16_t TEMP_STACK_END =
-    0x4003;  // $4000-$4002 are restored after launch
+constexpr uint16_t TEMP_STACK_END = 0x4003;  // $4000-$4002 are restored after launch
 constexpr uint16_t STUB_ADDR = 0x5B00;
 constexpr uint8_t CHUNK = FILE_READ_BUFFER_SIZE;
+uint16_t activeSongCount = 0;
 
 const uint8_t STUB_IM1[] PROGMEM = {
     0xF3,              // DI
@@ -83,12 +83,9 @@ bool relAt(FatFile* f, uint32_t pos, uint32_t& target) {
 }
 
 // -----------------------------------------------------------------------------
-// parseDefaultSong
+// parseSong
 //
-// Parses the header and one selected song of a ZXAYEMUL file (spec reproduced
-// at the bottom of AySna.cpp).  All multi-byte fields are Motorola-order
-// (big-endian); every pointer is a SIGNED 16-bit offset relative to its own
-// location in the file.
+// Parses the header and one selected song of a ZXAYEMUL file 
 //
 // Several header fields use ZERO as a sentinel rather than as a real value:
 //
@@ -99,50 +96,49 @@ bool relAt(FatFile* f, uint32_t pos, uint32_t& target) {
 //
 //  So the check 'if (!t.init) t.init=firstBlock;' is a format translation, NOT a null-check.
 // -----------------------------------------------------------------------------
-bool parseDefaultSong(FatFile* f, Tune& t, uint16_t& firstBlock) {
+bool parseSong(FatFile* f, int16_t requestedSongNumber, Tune& t,
+               uint16_t& firstBlock, uint16_t& songCount,
+               uint16_t& selectedSongNumber) {
   constexpr uint8_t HDR = 18;  // ZXAYEMUL header size
-
   uint32_t songTable, descriptor;
   int32_t p_off, b_off, p_pos, b_pos;
   uint8_t song;
   uint16_t mark = BufferManager::getMark();
   uint8_t* h = BufferManager::allocate(HDR);
-  // if (!h) return false;   // need flash ram ... failing hard!
 
-  // Header layout (ZXAYEMUL = FileID 'ZXAY' + TypeID 'EMUL'):
-  //   0..7   signature
-  //   8..9   FileVersion  (unused here)
-  //   10     PlayerVersion (unused - we behave as v3, spec notes at bottom)
-  //   11..12 PSpecialPlayer (unused - only one known file, Patrik Rak)
-  //   13..14 PAuthor  rel-pointer
-  //   15..16 PMisc    rel-pointer
-  //   17     NumOfSongs   (n-1)
-  //   18     FirstSong    (n-1)
-  //   ...    PSongsStructure rel-pointer
+  // Header
   if (!readAt(f, 0, h, HDR)) goto _fail;
   if (memcmp(h, "ZXAYEMUL", 8) != 0) goto _fail;
 
-  // NumOfSongs and FirstSong are both stored as (n-1). 
-  song = h[17];
-  if (song > h[16]) song = 0;
+  // NumOfSongs and FirstSong are both stored as (n-1).
+  songCount = (uint16_t)h[16] + 1;
+  // Negative (or zero) means use the file's FirstSong default.
+  if (requestedSongNumber <= 0) {
+    selectedSongNumber = (uint16_t)h[17] + 1;
+    if (selectedSongNumber > songCount) selectedSongNumber = 1;
+  } else {
+    selectedSongNumber = (uint16_t)requestedSongNumber;
+  }
+  if (selectedSongNumber > songCount) goto _fail;
+  song = (uint8_t)(selectedSongNumber - 1);
 
   // PSongsStructure points to an array of (PSongName, PSongData) pairs, one
-  // per song.  Each is a signed relative offset.  We need the PSongData of song 
+  // per song.  Each is a signed relative offset.  We need the PSongData of song
   // so:  songTable + 4*song     -> PSongName for song
   //      songTable + 4*song + 2 -> PSongData for song  (== descriptor)
-  if (!relAt(f, 18, songTable) || !relAt(f, songTable + 4UL * song + 2, descriptor))
+  if (!relAt(f, 18, songTable) ||
+      !relAt(f, songTable + 4UL * song + 2, descriptor))
     goto _fail;
 
   // --- TSongData (EMUL only) ---------------------------------------------
   //   +0..3   AChan,BChan,CChan,Noise  — Amiga channel mapping, unused
   //   +4..5   SongLength  (1/50 s)     — unused
-  //   +6..7   FadeLength  (1/50 s)     — unused
+  //   +6..7   FadeLength  (1/50 s)    — unused
   //   +8      HiReg     — loaded into AF',HL',DE',BC',IX,IY high bytes
   //   +9      LoReg     — loaded into AF ,HL ,DE ,BC ,IX,IY low  bytes
   //   +10..11 PPoints    rel-ptr to TPoints  (SP, INIT, INTERRUPT)
   //   +12..13 PAddresses rel-ptr to block list
   if (!readAt(f, descriptor + 8, h, 6)) goto _fail;
-
   t.hi = h[0];
   t.lo = h[1];
 
@@ -177,50 +173,6 @@ _fail:
   BufferManager::freeToMark(mark);
   return false;
 }
-
-// Sketch uses 30138 bytes (98%) of program storage space. Maximum is 30720
-// bytes. above now uses : Sketch uses 30276 bytes (98%) of program storage
-// space. Maximum is 30720 bytes.
-
-// bool parseDefaultSong(FatFile* f, Tune& t, uint16_t& firstBlock) {
-//   uint8_t h[18];
-//  //if (!readAt(f, 0, h, sizeof(h)) || memcmp(h, "ZXAYEMUL", 8) != 0) return
-//  false;
-//   if (!readAt(f, 0, h, sizeof(h))) return false;
-//   if (memcmp(h, "ZXAYEMUL", 8) != 0) return false;
-// //Sketch uses 30306 bytes (98%) of program storage space. Maximum is 30720
-// bytes.
-
-//   uint8_t song = h[17];
-//   if (song > h[16]) {
-//     song = 0;
-//   }
-
-//   uint32_t songTable, descriptor, points;
-//   if (!relAt(f, 18, songTable) ||
-//       !relAt(f, songTable + 4UL * song + 2, descriptor) ||
-//       !relAt(f, descriptor + 10, points) ||
-//       !relAt(f, descriptor + 12, t.blocks)) {
-//     return false;
-//   }
-
-//   uint8_t regs[2];
-//   if (!readAt(f, descriptor + 8, regs, 2) ||
-//       !be16At(f, points, t.sp) ||
-//       !be16At(f, points + 2, t.init) ||
-//       !be16At(f, points + 4, t.intr) ||
-//       !be16At(f, t.blocks, firstBlock)) {
-//     return false;
-//   }
-
-//   t.hi = regs[0];
-//   t.lo = regs[1];
-//   if (!firstBlock) {
-//     return false;
-//   }
-//   if (!t.init) t.init = firstBlock;
-//   return true;
-// }
 
 bool nextBlock(FatFile* f, uint32_t& table, Block& b, bool& end) {
   uint8_t h[4];
@@ -272,8 +224,7 @@ bool streamBlock(FatFile* ay, const Block& b, uint8_t* buf,
     if (ay->read(buf, n) != n) return false;
 
     // $4000-$4002 holds the interface's temporary data.
-    // Keep original values, let launch restore those three bytes after
-    // RestoreGameAndExecute.
+    // Keep original values, let launch restore those three bytes after RestoreGameAndExecute.
     for (uint8_t i = 0; i < n; ++i) {
       uint32_t a = address + i;
       if (a >= RAM_START && a < TEMP_STACK_END) {
@@ -326,27 +277,18 @@ void buildHeader(const Tune& t, uint16_t sp, SNAHeader& h) {
   h.borderCol = 0;
 }
 
-}  // namespace
-
-// bool AySna::isAyFile(FatFile* f) {
-//   uint16_t mark = BufferManager::getMark();
-//   char* name = (char*)BufferManager::allocate(MAX_FILENAME_LEN);
-//   size_t n = f->getName(name, MAX_FILENAME_LEN);
-//   bool result = n >= 3 && name[n - 3] == '.' && (name[n - 2] | 0x20) == 'a'
-//   && (name[n - 1] | 0x20) == 'y'; BufferManager::freeToMark(mark); return
-//   result;
-// }
-
-// streamToSpectrum: Send ZX Spectrum AY Emulation (ZXAYEMUL) tunes to the
-// speccy (AY blocks are sent in TransferPacket chunks)
-bool AySna::streamToSpectrum(FatFile* ay, Z80Registers* regs,
-                             uint8_t damagedScreenBytes[3]) {
+bool streamSongToSpectrum(FatFile* ay, int16_t requestedSongNumber,
+                          Z80Registers* regs, uint8_t damagedScreenBytes[3],
+                          uint16_t& songCount, uint16_t& selectedSongNumber) {
   Tune t;
   uint16_t firstBlock;
-  if (!parseDefaultSong(ay, t, firstBlock)) return false;
+  if (!parseSong(ay, requestedSongNumber, t, firstBlock, songCount,
+                 selectedSongNumber))
+    return false;
 
   const bool im2 = t.intr == 0;
-  const uint16_t stubEnd = STUB_ADDR + (im2 ? sizeof(STUB_IM2) : sizeof(STUB_IM1));
+  const uint16_t stubEnd =
+      STUB_ADDR + (im2 ? sizeof(STUB_IM2) : sizeof(STUB_IM1));
   uint16_t spBase = t.sp;
   if (spBase < 0x4005 || (spBase >= STUB_ADDR - 1 && spBase <= stubEnd + 16)) {
     spBase = 0xFF00;
@@ -355,11 +297,14 @@ bool AySna::streamToSpectrum(FatFile* ay, Z80Registers* regs,
 
   uint16_t mark = BufferManager::getMark();
   uint8_t* buf = BufferManager::allocate(CHUNK);
+  if (!buf) {
+    BufferManager::freeToMark(mark);
+    return false;
+  }
 
   damagedScreenBytes[0] = damagedScreenBytes[1] = damagedScreenBytes[2] = 0;
 
-  // Leave $4000-$4002 as it holds the tiny working stack. (... hmmm , can
-  // probably clear it at this point as not used yet)
+  // Leave $4000-$4002 as it holds the tiny working stack.
   Z80Bus::sendFillCommand(TEMP_STACK_END, (uint16_t)(0x10000UL - TEMP_STACK_END), 0);
 
   uint32_t table = t.blocks;
@@ -386,12 +331,56 @@ bool AySna::streamToSpectrum(FatFile* ay, Z80Registers* regs,
 
   sendPlayer(t, sp, buf);
   buildHeader(t, sp, regs->header);
-  regs->Z80Snapshot =
-      false;  // SNA PC is fetched from [SP] by RestoreGameAndExecute.
+  regs->Z80Snapshot = false;  // SNA PC is fetched from [SP] by RestoreGameAndExecute.
   regs->pc_lo = regs->pc_hi = 0;
   BufferManager::freeToMark(mark);
   return true;
 }
+
+}  // namespace
+
+
+uint16_t AySna::peekSongCount(FatFile* ay) {
+  uint8_t header[18];
+  if (!ay || !ay->seekSet(0) || ay->read(header, sizeof(header)) != sizeof(header)) {
+    return 0;
+  }
+  if (memcmp(header, "ZXAYEMUL", 8) != 0) { 
+    return 0;
+  }
+  return (uint16_t)header[16] + 1;  // NumOfSongs is stored as (n - 1).
+}
+
+uint16_t AySna::peekDefaultSong(FatFile* ay) {
+  uint8_t header[18];
+  if (!ay || !ay->seekSet(0) || ay->read(header, sizeof(header)) != sizeof(header)) {
+    return 0;
+  }
+  if (memcmp(header, "ZXAYEMUL", 8) != 0) {
+    return 0;
+  }
+
+  const uint16_t songCount = (uint16_t)header[16] + 1;
+  uint16_t defaultSong = (uint16_t)header[17] + 1;
+  if (defaultSong > songCount) { 
+    defaultSong = 1; 
+  }
+  return defaultSong;
+}
+
+bool AySna::streamToSpectrum(FatFile* ay, Z80Registers* regs, uint8_t damagedScreenBytes[3], int16_t songNumber) {
+  uint16_t songCount = 0;
+  uint16_t selectedSongNumber = 0;
+  if (!streamSongToSpectrum(ay, songNumber, regs, damagedScreenBytes, songCount, selectedSongNumber)){
+    return false;
+  }
+  activeSongCount = songCount;
+  return true;
+}
+
+uint16_t AySna::getSongCount() { return activeSongCount; }
+
+void AySna::stop() { activeSongCount = 0; }
 
 /*
 AY-file specifications.

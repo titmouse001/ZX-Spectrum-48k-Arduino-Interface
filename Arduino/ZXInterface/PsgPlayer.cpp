@@ -172,8 +172,8 @@ void PsgPlayer::play(FatFile* pFile) {
     Draw::text(9 * 6, 0, name);
     BufferManager::freeToMark(nameMark);
   }
-  Draw::text_P(0, 20, F("SPACE = pause"));
-  Draw::text_P(0, 28, F("ENTER / FIRE = exit"));
+  Draw::text_P(0, 20, F("SPACE=pause"));
+  Draw::text_P(0, 28, F("ENTER/FIRE=exit"));
   {
     // Channel labels under the VU bars (bars are drawn by the Z80, see VU_* in psg_player.asm:
     // 6 cells wide, columns 5, 13 and 21, centred at pixels 64, 128 and 192; row 22 = y 176).
