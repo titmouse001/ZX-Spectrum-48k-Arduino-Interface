@@ -1,33 +1,90 @@
 # ZX Spectrum 48k Game Cartridge Interface using an Arduino
 
 This is an Arduino-based ZX Spectrum 48K game loader interface. It loads the following from a microSD card (FAT or FAT32) with long file name support:
-- **SNA** *- Load & Save 48K Snapshots*
-- **Z80** *- load ver1/2/3 48K snapshots*
-- **SCR** *- View & Take screenshots*
-- **TXT** *- Read ASCII text files*
+- **SNA** - Load & Save 48K Snapshots
+- **Z80** - Load ver1/2/3 48K snapshots
+- **SCR** - View & Take screenshots
+- **TXT** - Read ASCII text files
+- **AY** - Play AY music files, including multi-tune collections
+- **PSG** - Play raw PSG register music files
+- **BMP** - View 1-bit monochrome BMP images (256x192)
 
 The interface displays an on-screen menu that can be navigated via Spectrum keyboard or joystick.
 Supports both Kempston joystick and Mega Drive controller, the controller allows a 2nd fire button to be used as jump.
 For compatibility, the interface can also start up in the standard Spectrum ROM by holding down the menu or fire2 button during power-up.
 
+
 ### 2026 Update
 
-<div style="float:left;margin:0 10px 10px 0" markdown="1">
 <img align="right" src="/Documents/Pictures0.22/Cartv2.2.png" width="55%">
-<div>
 
 PCB Gerbers (latest V2.60): [Download Gerber Files](/Documents/Gerbers/)
 
-### In-game pause menu #### 
-Pressing the PCB button while playing a game takes you the in-game pause menu screen.
+### AY-3-8912 PSG Sound Support
+
+The latest PCB revision now includes an AY-3-8912 Programmable Sound Generator (PSG), bringing AY music playback to the 48K interface.
+
+Features include:
+
+- **AY music playback** - Play `.ay` music files directly from the microSD card.
+- **Multi-tune support** - AY files containing multiple tunes display an additional selection menu. Use Q/A to select the tune number and Enter to start playback.
+- **Single-tune playback** - Files containing a single tune automatically start playing.
+- **Raw PSG register playback** - Play music stored as raw PSG register data.
+- **SNA saving** - AY music can also be saved back as an `.sna` file.
+
+#### Mixed Audio Output
+
+The new PCB includes a 3.5 mm audio jack providing mixed audio output.
+
+The sound is made up of:
+
+- Three audio channels from the AY-3-8912 PSG.
+- The original ZX Spectrum beeper channel.
+
+The beeper is mixed into the output at the correct relative volume level to accompany the AY sound, allowing both the original Spectrum beeper and AY music to be heard together.
+
+#### Playing AY Games on a 48K Spectrum
+
+With the addition of the AY-3-8912, games supporting AY sound can now be played through the game interface, with audio available from the 3.5 mm jack.
+
+Some dual games written for the 48k/128K Spectrum may require patching before AY sound will work correctly on a 48K machine. This is because many games do not actually detect the presence of an AY chip. Instead, they cheat by checking a particular byte or signature in the Spectrum ROM. So they may not recognise the AY hardware even when it is physically present.
+
+A collection of patched games is available here:
+http://zxspectrum48.i-demo.pl/48K_AY_games.html
+
+### BMP Image Viewer
+
+The game card interface now supports viewing monochrome BMP images directly from the microSD card.
+BMP files must be: 1-bit black and white image with a resolution of 256×192 pixels.
+
+### In-Depth RAM Test
+
+The latest PCB also includes an in-depth RAM testing facility.
+
+The RAM test can be started using the new PCB switch. Alternatively, hold down the PCB button for approximately five seconds during power-on to rub the RAM test.
+
+### Updated PCB Hardware
+
+The latest PCB revision (V2.60) incorporates:
+
+- AY-3-8912 PSG chip.
+- 3.5 mm audio output jack.
+- Updated audio mixing circuitry.
+- New RAM test switch.
+
+### In-game pause menu
+
+Pressing the PCB button while playing a game takes you to the in-game pause menu screen.
+
 Currently it supports:
-- **Resume** *- back to playing the game*
-- **Save** *- save game state to snapshot file*
-- **SloMo** - slowdown gameplay
-- **Poke** *- enter game cheats*
-- **Screenshot** *- saves to the "/Shots" folder*
-- **Memory Viewer** *- inspect memory contents*
-- **Exit** *- return to the main menu*
+
+- **Resume** - Back to playing the game
+- **Save** - Save game state to snapshot file
+- **SloMo** - Slowdown gameplay
+- **Poke** - Enter game cheats
+- **Screenshot** - Saves to the "/Shots" folder
+- **Memory Viewer** - Inspect memory contents
+- **Exit** - Return to the main menu
 
 <img src="/Documents/Pictures0.22/IngamePausedMenu.png" width="35%" alt="In-Game Pause Menu">
 
@@ -51,7 +108,9 @@ The built-in browser displays 24 titles per page on the ZX Spectrum screen. Navi
 The browser can also open **.scr** Spectrum screen files and **.txt** text files. These can be exited with the Enter key. 
 
 
-### PCB Design (Ver 2.40)
+### PCB Design (Ver 2.40 Schematic)
+Note: The schematic shown below is for the V2.40 design.
+The latest PCB Gerber files are available from the V2.60 download link above.
 <img src="Documents/Schematic/Schematic-v2.40_ZX-Spectrum-48k-Arduino-Interface-Game-Loader_2026-06-20.png" alt="Circuit Diagram" >
 
     The 74HC574 latch replaces the previous 1‑bit pulse‑halt protocol, which was ok for keyboard input but too slow for large 
