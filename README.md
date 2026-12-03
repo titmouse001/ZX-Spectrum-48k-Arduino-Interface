@@ -11,11 +11,16 @@ This is an Arduino-based ZX Spectrum 48K game loader interface. It loads the fol
 - **PSG** - Play raw PSG register music files
 - **BMP** - View 1-bit monochrome BMP images (256x192)
 
-
 The interface displays an on-screen menu that can be navigated via Spectrum keyboard or joystick.
 Supports both Kempston joystick and Mega Drive controller, the controller allows a 2nd fire button to be used as jump.
 For compatibility, the interface can also start up in the standard Spectrum ROM by holding down the menu or fire2 button during power-up.
 
+### Arduino Nano
+This project uses a standard Arduino Nano (ATmega328P) rather than a more powerful microcontroller. For me the challenge is seeing just how much functionality can be squeezed out of such a modest device! 
+- Processor: 8-bit AVR ATmega328P @ 16 MHz
+- Flash memory: 32 KB (2 KB used by the bootloader)
+- SRAM: Just 2 KB!
+- EEPROM: 1 KB
 
 ### 2026 Update
 PCB Gerbers (latest V3.1): [Download Gerber Files](/Documents/Gerbers/)
