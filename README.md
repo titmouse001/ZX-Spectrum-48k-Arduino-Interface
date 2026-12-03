@@ -1,5 +1,7 @@
 # ZX Spectrum 48k Game Cartridge Interface using an Arduino
 
+<img align="right" src="/Documents/Pictures0.22/Cartv2.2.png" width="50%">
+
 This is an Arduino-based ZX Spectrum 48K game loader interface. It loads the following from a microSD card (FAT or FAT32) with long file name support:
 - **SNA** - Load & Save 48K Snapshots
 - **Z80** - Load ver1/2/3 48K snapshots
@@ -9,19 +11,16 @@ This is an Arduino-based ZX Spectrum 48K game loader interface. It loads the fol
 - **PSG** - Play raw PSG register music files
 - **BMP** - View 1-bit monochrome BMP images (256x192)
 
+
 The interface displays an on-screen menu that can be navigated via Spectrum keyboard or joystick.
 Supports both Kempston joystick and Mega Drive controller, the controller allows a 2nd fire button to be used as jump.
 For compatibility, the interface can also start up in the standard Spectrum ROM by holding down the menu or fire2 button during power-up.
 
 
 ### 2026 Update
-
-<img align="right" src="/Documents/Pictures0.22/Cartv2.2.png" width="55%">
-
-PCB Gerbers (latest V2.60): [Download Gerber Files](/Documents/Gerbers/)
+PCB Gerbers (latest V3.1): [Download Gerber Files](/Documents/Gerbers/)
 
 ### AY-3-8912 PSG Sound Support
-
 The latest PCB revision now includes an AY-3-8912 Programmable Sound Generator (PSG), bringing AY music playback to the 48K interface.
 
 Features include:
@@ -65,7 +64,7 @@ The RAM test can be started using the new PCB switch. Alternatively, hold down t
 
 ### Updated PCB Hardware
 
-The latest PCB revision (V2.60) incorporates:
+The latest PCB revision (V3.1) incorporates:
 
 - AY-3-8912 PSG chip.
 - 3.5 mm audio output jack.
