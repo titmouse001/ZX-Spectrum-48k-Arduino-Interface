@@ -4,7 +4,7 @@
 
 // ----------------------------------------------------------------
 // Arduino Firmware
-#define VERSION ("0.28")  
+#define VERSION ("26.12")  
 // ----------------------------------------------------------------
 
 // This Arduino firmware requires a minimum PCB revision of 2.5.
