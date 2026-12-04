@@ -22,9 +22,11 @@ This project uses a standard Arduino Nano (ATmega328P) rather than a more powerf
 - SRAM: Just 2 KB!
 - EEPROM: 1 KB
 
-### 2026 Update
-PCB Gerbers (latest V3.1): [Download Gerber Files](/Documents/Gerbers/)
-
+### Get Gerbers here [Download Gerber Files](/Documents/Gerbers/)
+- **PCB Gerbers (Latest v3.1):** 
+  - **PCB Gerbers (v3.2 - In Testing, Not Yet Released):** Currently in development to reduce the overall PCB IC count.
+- **PCB Gerbers (v2.60):** Simpler to build than rev 3.1, as it does not include AY-3-8912 sound support.
+  
 ### AY-3-8912 PSG Sound Support
 The latest PCB revision now includes an AY-3-8912 Programmable Sound Generator (PSG), bringing AY music playback to the 48K interface.
 
@@ -42,14 +44,14 @@ The new PCB includes a 3.5 mm audio jack providing mixed audio output.
 
 The sound is made up of:
 
-- Three audio channels from the AY-3-8912 PSG.
+- Three audio channels from the AY-3-8910 PSG.
 - The original ZX Spectrum beeper channel.
 
 The beeper is mixed into the output at the correct relative volume level to accompany the AY sound, allowing both the original Spectrum beeper and AY music to be heard together.
 
 #### Playing AY Games on a 48K Spectrum
 
-With the addition of the AY-3-8912, games supporting AY sound can now be played through the game interface, with audio available from the 3.5 mm jack.
+With the addition of the AY-3-8910, games supporting AY sound can now be played through the game interface, with audio available from the 3.5 mm jack.
 
 Some dual games written for the 48k/128K Spectrum may require patching before AY sound will work correctly on a 48K machine. This is because many games do not actually detect the presence of an AY chip. Instead, they cheat by checking a particular byte or signature in the Spectrum ROM. So they may not recognise the AY hardware even when it is physically present.
 
