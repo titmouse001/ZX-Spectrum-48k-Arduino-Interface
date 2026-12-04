@@ -111,11 +111,15 @@ The built-in browser displays 24 titles per page on the ZX Spectrum screen. Navi
 
 The browser can also open **.scr** Spectrum screen files and **.txt** text files. These can be exited with the Enter key. 
 
+## PCB Design (Ver 2.60 Schematic)
+<img src="Documents/Schematic/Schematic_v2.60_ZX-Spectrum-48k-Arduino-Interface-Game-Loader-2026-10-16.png" alt="Circuit Diagram" >
 
+    NOTE: To free up a pin, I removed the Arduino line used to reset the Z80 (/RESET).  Because of this, 
+    the Z80 and the Arduino can now go out of sync at start-up. To get around this, the A3 (ROM Half) pin
+    has now been tied to GND via a 10K pull-down resistor, so at power-up it defaults to LOW (SNA-ROM).
+  
 ### PCB Design (Ver 2.40 Schematic)
-Note: The schematic shown below is for the V2.40 design.
-The latest PCB Gerber files are available from the V2.60 download link above.
-<img src="Documents/Schematic/Schematic-v2.40_ZX-Spectrum-48k-Arduino-Interface-Game-Loader_2026-06-20.png" alt="Circuit Diagram" >
+<img src="Documents/Schematic/Schematic-v2.40_ZX-Spectrum-48k-Arduino-Interface-Game-Loader_2026-06-20.png" alt="Circuit Diagram" width="55%" >
 
     The 74HC574 latch replaces the previous 1‑bit pulse‑halt protocol, which was ok for keyboard input but too slow for large 
     data transfers such as screenshots.
