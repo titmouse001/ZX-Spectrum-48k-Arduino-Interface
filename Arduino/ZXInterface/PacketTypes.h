@@ -27,6 +27,8 @@ constexpr uint8_t  CMD_ClearScreenAttributes=13;
 constexpr uint8_t  CMD_ClearScreenBitmap=14;
 constexpr uint8_t  CMD_PlayClick=15;
 constexpr uint8_t  CMD_Copy32x7WithFixedStride=16;
+constexpr uint8_t CMD_PageRam7FFD=17;
+constexpr uint8_t CMD_Detect128K=18;
 
 #define ASSERT_Z80_PACKET_SIZE(size,packet_type) \
     static_assert(sizeof(packet_type) == size, "Wrong packet size for Z80 assembly code")
@@ -296,5 +298,28 @@ struct  __attribute__ ((packed))  Copy32x7WithFixedStride {
 };
 ASSERT_Z80_PACKET_SIZE(4,Copy32x7WithFixedStride);
 
+// 128K paging register ($7FFD).
+struct __attribute__ ((packed)) PageRam7FFD_Packet {
+    uint8_t cmd_high;
+    uint8_t cmd_low;
+    uint8_t value;
+
+    explicit PageRam7FFD_Packet(uint8_t value) :
+        cmd_high(cmd_addr(CMD_PageRam7FFD) >> 8),
+        cmd_low(cmd_addr(CMD_PageRam7FFD) & 0xFF),
+        value(value) {}
+};
+ASSERT_Z80_PACKET_SIZE(3, PageRam7FFD_Packet);
+
+// Test for a 128k Speccy - do we have $7FFD bank switching 
+struct __attribute__ ((packed)) Detect128K_Packet {
+    uint8_t cmd_high;
+    uint8_t cmd_low;
+
+    Detect128K_Packet() :
+        cmd_high(cmd_addr(CMD_Detect128K) >> 8),
+        cmd_low(cmd_addr(CMD_Detect128K) & 0xFF) {}
+};
+ASSERT_Z80_PACKET_SIZE(2, Detect128K_Packet);
 
 #endif

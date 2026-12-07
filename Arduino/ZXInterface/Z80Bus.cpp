@@ -116,6 +116,21 @@ void Z80Bus::sendWaitVBLCommand() {
   Z80Bus::sendBytes8((uint8_t*)&pkt, sizeof(WaitVBLPacket));
 }
  
+void Z80Bus::pageRam7FFD(uint8_t value) {
+  PageRam7FFD_Packet pkt(value);
+  sendBytes8((uint8_t*)&pkt, sizeof(pkt));
+}
+
+bool Z80Bus::has128KBanking() {
+  Detect128K_Packet pkt;
+  sendBytes8((uint8_t*)&pkt, sizeof(pkt));
+  
+  Utils::delay16(1);  // Fudge or get_IO_Byte fails - need to look into this!
+
+  return get_IO_Byte() == 1;
+  
+}
+
 void Z80Bus::setStackCommand(uint16_t addr) {
   StackPacket pkt(addr);
   Z80Bus::sendBytes8( (uint8_t*) &pkt, sizeof(StackPacket) );
@@ -173,6 +188,29 @@ void Z80Bus::transferSnaData(FatFile* pFile, bool borderLoadingEffect, uint8_t s
     currentAddress += bytesRead;
   }
   BufferManager::freeToMark(mark);
+}
+
+
+// 128K SNA loading - writes 16K RAM bank via $C000.
+bool Z80Bus::transferSnaData(FatFile* pFile, uint16_t destination,
+                             uint32_t amount, bool borderLoadingEffect) {
+  const uint8_t cmd = borderLoadingEffect ? CMD_Transfer : CMD_Copy;
+  const uint16_t mark = BufferManager::getMark();
+  uint8_t* buf = BufferManager::allocate(FILE_READ_BUFFER_SIZE);
+
+  while (amount) {
+    const uint8_t request = amount > FILE_READ_BUFFER_SIZE ? FILE_READ_BUFFER_SIZE : (uint8_t)amount;
+    const uint16_t bytesRead = pFile->read(buf, request);
+    if (bytesRead != request) {
+      BufferManager::freeToMark(mark);
+      return false;
+    }
+    rleOptimisedTransfer((uint8_t)bytesRead, destination, buf, cmd);
+    destination = (uint16_t)(destination + bytesRead);
+    amount -= bytesRead;
+  }
+  BufferManager::freeToMark(mark);
+  return true;
 }
 
 //------------------------------------------------------------------------------------------

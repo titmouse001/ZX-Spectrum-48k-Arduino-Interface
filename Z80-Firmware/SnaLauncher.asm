@@ -121,13 +121,16 @@ L0000:
 	; hide screen - black
 	jp ClearScreenAttributes_ForStartup_StackAbused
 return_ClearScreenAttributes_ForStartup_StackAbused:
-	;------------------------------------------
-	; Disable 128k Spectrums from paging
-	; 0x7FFD : Bit 5=1 (Lock), Bit 3=0 (Screen at 0x4000), Bits 0-2=0 (Bank 0)
-	LD A, %00100000   
-    LD BC, $7FFD      
-    OUT (C), A        ; Lock and select Bank 0/Screen 5
-	;------------------------------------------
+	
+    ;------------------------------------------
+	
+    ; Could be 128k : Starting with bank 0 selected - will leave 128K paging unlocked (48k will not care)
+	LD A, %00000000
+    LD BC, $7FFD     
+    OUT (C), A  
+	
+    ;------------------------------------------
+
 	HALT  ; Synchronize with Arduino 
 	; SET_BORDER 6   ; DEBUG
 	jp mainloop
@@ -144,6 +147,27 @@ return_ClearScreenAttributes_ForStartup_StackAbused:
 ORG $0038
 L0038:   
 	RET 	; 10 t-states
+
+;------------------------------------------------------
+; Write the 128K paging register ($7FFD).
+; Input: one byte from Arduino in A.
+; The caller must keep bit 5 clear until all required banks are loaded.
+command_PageRam7FFD:
+    READ_ACC_WITH_HALT
+    LD BC, $7FFD
+    OUT (C), A
+    JP mainloop
+
+;------------------------------------------------------
+; Test if $7FFD pages RAM banks (Avoiding stack since it could get swapped out)
+command_Detect128K:
+    jp  Detect128K  ; avoid stack for this one
+Detect128K_RET:
+    OUT ($1F), A  ; 0=48K,  1=128K
+    HALT
+    JP mainloop
+
+;------------------------------------------------------
 
 
 ;----------------------------------------------------------------------------------
@@ -221,7 +245,9 @@ ORG $00D0
 	jp Command_ClearScreenAttributes	; 14
 	jp Command_ClearBitmapScreen		; 15
     jp Command_PlayClick	            ; 16
-    jp command_Copy32x7WithFixedStride  ;17
+    jp command_Copy32x7WithFixedStride  ; 17
+    jp command_PageRam7FFD              ; 18
+    jp command_Detect128K               ; 19
 ;------------------------------------------------------
 ;	IF $ > $00D0+(15*3)
 ;		.ERROR "TABLE GROWN!"
@@ -1174,40 +1200,47 @@ Command_PlayClick:
 ;--------------------------------------------------------
 ; Detect 128K memory paging (port $7FFD)
 ; Returns: A = 0   -> no paging (48K)
-;          A = $10 -> paging works (128K)
+;          A = 1 -> paging works (128K)
 ;
 ; Port 0x7FFD: [7:Unused][6:Unused][5:Lock][4:ROM][3:Screen][2:RAM_B2][1:RAM_B1][0:RAM_B0]
 ;--------------------------------------------------------
 Detect128K:
     LD   HL, $C000        ; Base of the paging window ($C000–$FFFF)
     LD   BC, $7FFD        ; BC = 128K paging port
-    LD   A, $10           ; Bank 0, normal screen, ROM 1
-    OUT  (C), A           ; Select bank 0 at $C000
 
-    LD   E, (HL)          ; Save original byte from bank 0
-    LD   (HL), $63        ; Write test value $63 into bank 0
+    LD   A, $00           ; Bank 0, normal screen, ROM 0, paging unlocked
+    OUT  (C), A
+    LD   E, (HL)          ; E = original byte in bank 0
+    LD   (HL), $55        ; Marker for bank 0
 
-    LD   A, %00010111     ; ROM:48k, Bank:7 (SCR:Norm, Lock:off)
-    OUT  (C), A           ; Switch to bank 7 at $C000
+    LD   A, $07           ; Bank 7, normal screen, ROM 0, paging unlocked
+    OUT  (C), A
+    LD   D, (HL)          ; D = original byte in bank 7 (or $55 if banks alias)
+    LD   (HL), $AA        ; Marker for bank 7
 
-    LD   A, $63
-    CP   (HL)             ; Is $C000 (now bank 7) still $63?
-    JR   Z, no_paging     ; If equal no paging found
+    LD   A, $00         ; bank 0
+    OUT  (C), A
+    LD   A, $55   
+    CP   (HL)
+    JR   NZ, no_paging
 
-    LD   D, $10           ; Result: paging works (128K)
-    JR   cleanup
+    ; Independent banks confirmed: restore both original bytes.
+    LD   (HL), E          ; Restore bank 0
+
+    LD   A, $07            
+    OUT  (C), A
+    LD   (HL), D          ; Restore bank 7
+
+    LD   A, $00
+    OUT  (C), A           ; leave on bank 0
+    LD   A, 1             ;
+    jp Detect128K_RET     ; A=1 (128k)
 
 no_paging:
-    LD   D, 0             ; Result: no paging (48K)
-
-cleanup:
-    LD   A, $10           ; Switch back to bank 0
-    OUT  (C), A
-    LD   (HL), E          ; Restore original byte in bank 0
-    LD   A, D             ; Move result into A for return
-
-    RET  ; return OK as using Detect128K inside game menu's stack
-
+    ; here with bank 0 in use
+    LD   (HL), E          ; Restore bank 0
+    XOR  A                
+    jp Detect128K_RET     ; A=0 (48K)
 
 ; -------------------------------------------------------------------------
 	IF $ > $16D4

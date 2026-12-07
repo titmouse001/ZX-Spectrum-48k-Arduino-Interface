@@ -34,7 +34,12 @@ struct __attribute__ ((packed)) SNAHeader {
 
 static_assert(sizeof(SNAHeader) == 27, "SNAHeader must be 27 bytes");
 
-constexpr uint16_t SNAPSHOT_FILE_SIZE = ZX_SPECTRUM_48K_TOTAL_MEMORY + sizeof(SNAHeader) ;  // total: 49179 for all .sna files
+constexpr uint32_t SNAPSHOT_FILE_SIZE_48K = ZX_SPECTRUM_48K_TOTAL_MEMORY + sizeof(SNAHeader); // 49,179
+constexpr uint32_t SNAPSHOT_FILE_SIZE_128K = 131103UL;  // current bank differs from banks 2 and 5
+constexpr uint32_t SNAPSHOT_FILE_SIZE_128K_DUP = 147487UL; // current bank is bank 2 or bank 5
+constexpr uint32_t SNA_128K_RAM_OFFSET = 49179UL;       // end of the initial 48K RAM image
+constexpr uint32_t SNA_128K_BANKS_OFFSET = 49183UL;     // after PC, 7FFD and TR-DOS bytes
+constexpr uint32_t SNA_128K_BANK_SIZE = 16384UL;
 
 
 // Full runtime struct wrapping the header + extra fields
