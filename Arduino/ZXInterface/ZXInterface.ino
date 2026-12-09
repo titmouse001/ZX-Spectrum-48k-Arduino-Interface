@@ -56,6 +56,8 @@
 #include "BufferManager.h"
 #include "Z80Bus.h"
 #include "SnapZ80.h"
+#include "SnapSNA.h"
+#include "Snapshot.h"
 #include "PacketTypes.h"
 #include "PsgPlayer.h"
 #include "AySna.h"
@@ -145,7 +147,7 @@ void loop() {
       handleScrFile(pFile);
       Menu::currentFileIndex++; 
     } else if (strcasecmp(extension, "sna") == 0) {
-     handleSnaFile(pFile);
+     SnapSNA::load(pFile);
     } else if (strcasecmp(extension, "z80") == 0) {
       handleZ80File(pFile);
     } else if (strcasecmp(extension, "psg") == 0) {
@@ -172,71 +174,6 @@ void handleScrFile(FatFile* pFile) {
     Menu::waitForAnyKey();
    // Utils::clearScreen(0);
   }
-}
-
-// -------------------------------------------------------------------------------------
-// SHARED HELPER: Hijack the Z80 and restore the 3 bytes corrupted by the temporary stack
-// 
-// Note: We don't need the extra stage to monitor the Z80's combined /RD and /IORQ lines here 
-// (see InGamePauseMenu::process), since the game has just been launched from executeSnapshot and 
-// waits for the next VBL. We should be safe, hopefully still inside the 50Hz maskable interrupt routine, 
-// as game code doesn't tend to abuse the stack there.
-// -------------------------------------------------------------------------------------
-constexpr uint8_t TEMP_STACK_SIZE = 3; 
-
-// Used when a load aborts after setting SP=$4003 but before the game starts.
-// At that point the usual post-launch ROM swap path is unnecessary: the launcher
-// can simply copy the three saved bytes back into fixed bank 5.
-void restoreTemporaryStackBytes(const uint8_t* damagedScreenBytes) {
-  MemoryPacket patchPkt(CMD_Copy, ZX_SCREEN_ADDRESS_START, TEMP_STACK_SIZE);
-  Z80Bus::sendBytes8((uint8_t*)&patchPkt, sizeof(patchPkt));
-  Z80Bus::sendBytes8((uint8_t*)damagedScreenBytes, TEMP_STACK_SIZE);
-}
-
-void restoreCorruptedScreenBytes(const uint8_t* damagedScreenBytes) {
-  constexpr uint8_t DELAY_US = 25;
-
-  delayMicroseconds(DELAY_US);
-  digitalWriteFast(Pin::Z80_NMI, LOW);      // NMI will loop spin for STOCK_ROM -> SNA_ROM swap
-  digitalWriteFast(Pin::Z80_NMI, HIGH);
-  delayMicroseconds(DELAY_US);                    // Allow NMI routine time to reach its idle loop
-  //
-  // >>>  At this point we are now running the stock ROM  <<<
-  //
-  Z80Bus::setSnaRom();    // sna rom takes over loop spin with NOPs
-  delayMicroseconds(DELAY_US);    // Wait for Z80 to hit SNA ROM's '.IngameHook'
-  Z80Registers* z80Registers = Utils::storeZ80States();
-
-  // !!! Patch the 3-bytes of screen RAM we used used as working memory !!!
-  MemoryPacket patchPkt(CMD_Copy, ZX_SCREEN_ADDRESS_START, TEMP_STACK_SIZE);
-  Z80Bus::sendBytes8((uint8_t*)&patchPkt, sizeof(patchPkt));
-  Z80Bus::sendBytes8((uint8_t*)damagedScreenBytes, TEMP_STACK_SIZE);
-
-  Utils::restoreZ80States(z80Registers);
-  delayMicroseconds(DELAY_US);      // next idle loop so the stock ROM can take control
-
-  // About to restore the stock ROM and continue game
-  // We need to put something useful on the output pins for joystick port 0x1F.
-  PORTD = Utils::readJoystick() & INPUT_MASK; 
-  
-  Z80Bus::setStockRom();      // again... stock rom escapes the idle loop via its NOPs
-  delayMicroseconds(DELAY_US);      // Let the stock rom catch up
-}
-
-void launchSnapshot(Z80Registers* regs, const uint8_t* damagedScreenBytes, uint8_t allocMark) {
-  Menu::waitForRelease();
-  
-  uint8_t borderColour = regs->header.borderCol;
-  Z80Bus::executeSnapshot(regs);
-  restoreCorruptedScreenBytes(damagedScreenBytes);
-  BufferManager::freeToMark(allocMark);
-
-  InGamePauseMenu::InGameMenuLoop_Blocking(borderColour);
-  Z80Bus::setSnaRom();
-  // Return the launcher to its default bank after exiting a game. Keep paging
-  // enabled so another 128K SNA can be loaded without a hardware reset.
-  // If the snapshot set 7FFD bit 5, the Spectrum itself ignores this write.
-  Z80Bus::pageRam7FFD(0x00);
 }
 
 // fudge here for now
@@ -300,14 +237,14 @@ int16_t selectAyTune_Blocking(uint16_t songCount, uint16_t defaultSong) {
 
 // AY is converted and then loaded into Speccy via existing .SNA routines
 void handleAyStream(FatFile* pFile, int16_t songNumber) {
-  Z80Bus::setStackCommand(ZX_SCREEN_ADDRESS_START + TEMP_STACK_SIZE);
+  Snapshot::setTempStack();
 
   uint16_t mark = BufferManager::getMark();
   Z80Registers* regs = (Z80Registers*)BufferManager::allocate(sizeof(Z80Registers));
-  uint8_t damagedScreenBytes[TEMP_STACK_SIZE];
+  uint8_t damagedScreenBytes[Snapshot::TEMP_STACK_SIZE];
 
   if (AySna::streamToSpectrum(pFile, regs, damagedScreenBytes, songNumber)) {
-    launchSnapshot(regs, damagedScreenBytes, mark);
+    Snapshot::launch(regs, damagedScreenBytes, mark);
     AySna::stop();  // retained to clear the loader's active-song status
   } else {
     AySna::stop();
@@ -317,194 +254,6 @@ void handleAyStream(FatFile* pFile, int16_t songNumber) {
     Draw::text_P(0, 0, F("AY load error"));
     Menu::waitForAnyKey();
   }
-}
-
-// showLoadError can be Used by both .sna and .z80 snapshot files (headerInfo will be null for .sna)
-void showLoadError(FatFile* pFile, const SnapZ80::Z80HeaderInfo* headerInfo,
-                   const __FlashStringHelper* reason = NULL) {
-  Utils::clearScreen(COL::BLACK_WHITE);
-  Utils::clearTopBar(COL::FLASH_RED_WHITE);
-  Draw::text_P(0, 0, F("Load Error:"));
-
-  uint16_t  mark = BufferManager::getMark();
-  char* buf = (char*)BufferManager::allocate(ZX_FILENAME_MAX_DISPLAY_LEN + 1);
-  pFile->getDisplayName7(buf, ZX_FILENAME_MAX_DISPLAY_LEN);
-  Draw::text(12*6, 0, buf);
-  BufferManager::freeToMark(mark);
-
-  if (reason) {
-    Draw::text_P(0, 20, reason);
-  } else if (headerInfo && SnapZ80::getMachineDetails(headerInfo->version, headerInfo->hw_mode) == MACHINE_128K) {
-    Draw::text_P(0, 20, F("128K not supported"));
-  }
-  Menu::waitForAnyKey();
-}
-
-// -----------------------------------------------------------------------------------------------
-// NOTES: Exiting the menu and restoring the snapshot (.sna/.z80). Before doing this, we must relocate the 
-// Speccys Z80 stack to a safe working area. The menu defaults to 0xFFFF, which is a bad idea while loading a game.
-// We set a temporary stack in screen memory (0x4000). This is safe because:
-// - 0x4000 contains the Z80 "jp <patched-start-addr>" bootstrap instruction.       (JP = [1] byte)
-// - We reuse 0x4003 for temporary 1-deep push/pop (at 0x4001/02).                  (STACK = [2] bytes)
-// This temporary SP is later set by the load process to the games correct stack.
-//
-// We can safely (99.999%) set the SP at screen location during loading and simply sacrifice/corrupt [2] + [1] bytes.
-// -----------------------------------------------------------------------------------------------
-
-// -----------------------------------------------------------------------------------------------
-// .SNA FILE 
-// -----------------------------------------------------------------------------------------------
-void handleSnaFile(FatFile* pFile) {
-  const uint32_t fileSize = pFile->fileSize();
-  const bool is48K = fileSize == SNAPSHOT_FILE_SIZE_48K;
-  const bool is128K = fileSize == SNAPSHOT_FILE_SIZE_128K ||
-                      fileSize == SNAPSHOT_FILE_SIZE_128K_DUP;
-
-  if (!is48K && !is128K) {
-    showLoadError(pFile, NULL);
-    return;
-  }
-
-  uint16_t mark = BufferManager::getMark();
-  Z80Registers* regs = (Z80Registers*)BufferManager::allocate(sizeof(Z80Registers));
-  if (!regs || !pFile->seekSet(0) ||
-      pFile->read((void*)&regs->header, sizeof(SNAHeader)) != sizeof(SNAHeader)) {
-    BufferManager::freeToMark(mark);
-    showLoadError(pFile, NULL);
-    return;
-  }
-
-  // These first three bytes are used as the launcher's temporary stack and
-  // restored immediately after the game starts.
-  uint8_t damagedScreenBytes[TEMP_STACK_SIZE];
-  if (pFile->read(damagedScreenBytes, TEMP_STACK_SIZE) != TEMP_STACK_SIZE) {
-    BufferManager::freeToMark(mark);
-    showLoadError(pFile, NULL);
-    return;
-  }
-
-  // Put the Z80 stack in fixed bank 5. Besides protecting the screen bytes,
-  // this keeps the stack valid while the $C000 window is paged to other banks.
-  Z80Bus::setStackCommand(ZX_SCREEN_ADDRESS_START + TEMP_STACK_SIZE);
-
-  constexpr bool ENABLE_LOADING_EFFECTS = true;
-
-  if (is48K) {
-    // Use the standard 48K-compatible map (banks 5, 2 and 0), but do not set
-    // 7FFD bit 5: the launcher must remain able to load another 128K SNA later.
-    Z80Bus::pageRam7FFD(0x00);
-    regs->Z80Snapshot = false; // 48K SNA stores PC on the stack
-
-    // Header + first three bytes have already been consumed.
-    if (!Z80Bus::transferSnaData(pFile, ZX_SCREEN_ADDRESS_START + TEMP_STACK_SIZE,
-                                 ZX_SPECTRUM_48K_TOTAL_MEMORY - TEMP_STACK_SIZE,
-                                 ENABLE_LOADING_EFFECTS)) {
-      Z80Bus::setStackCommand(0xFFFF);
-      restoreTemporaryStackBytes(damagedScreenBytes);
-      BufferManager::freeToMark(mark);
-      showLoadError(pFile, NULL);
-      return;
-    }
-  } else {
-    // The 128K format puts PC, the last $7FFD value and the TR-DOS flag after
-    // the initial 48K image. Read/validate this trailer before modifying RAM.
-    uint8_t trailer[4];
-    if (!pFile->seekSet(SNA_128K_RAM_OFFSET) ||
-        pFile->read(trailer, sizeof(trailer)) != sizeof(trailer)) {
-      Z80Bus::setStackCommand(0xFFFF);
-      restoreTemporaryStackBytes(damagedScreenBytes);
-      BufferManager::freeToMark(mark);
-      showLoadError(pFile, NULL);
-      return;
-    }
-
-    const uint16_t pc = (uint16_t)trailer[0] | ((uint16_t)trailer[1] << 8);
-    const uint8_t pagingValue = trailer[2];
-    const uint8_t currentBank = pagingValue & 0x07;
-    const uint8_t trDosRomPaged = trailer[3];
-    const uint8_t remainingBanks = (currentBank == 2 || currentBank == 5) ? 6 : 5;
-    const uint32_t expectedSize = SNAPSHOT_FILE_SIZE_48K + 4UL +
-                                  (uint32_t)remainingBanks * SNA_128K_BANK_SIZE;
-
-    if (fileSize != expectedSize) {
-      Z80Bus::setStackCommand(0xFFFF);
-      restoreTemporaryStackBytes(damagedScreenBytes);
-      BufferManager::freeToMark(mark);
-      showLoadError(pFile, NULL);
-      return;
-    }
-    if (trDosRomPaged != 0) {
-      Z80Bus::setStackCommand(0xFFFF);
-      restoreTemporaryStackBytes(damagedScreenBytes);
-      BufferManager::freeToMark(mark);
-      showLoadError(pFile, NULL, F("TR-DOS ROM not supported"));
-      return;
-    }
-     if (!Z80Bus::has128KBanking()) {
-      // Z80Bus::pageRam7FFD(0x00);  // test now does this
-       Z80Bus::setStackCommand(0xFFFF);
-       restoreTemporaryStackBytes(damagedScreenBytes);
-       BufferManager::freeToMark(mark);
-       showLoadError(pFile, NULL, F("Requires 128K Spectrum"));
-       return;
-    }
-
-    // Select the snapshot's currently paged bank, but keep paging unlocked
-    // and the normal screen selected while transferring. The final write below
-    // restores the snapshot's shadow-screen and ROM selection bits.
-    const uint8_t workingPagingValue = (pagingValue & 0x10) | currentBank;
-    Z80Bus::pageRam7FFD(workingPagingValue);
-
-    regs->Z80Snapshot = true; // 128K SNA stores PC explicitly in its trailer
-    regs->pc_lo = (uint8_t)pc;
-    regs->pc_hi = (uint8_t)(pc >> 8);
-
-    // Restore banks 5, 2 and the currently paged bank from the standard 48K
-    // portion of the file (the first three bytes were saved above).
-    if (!pFile->seekSet(sizeof(SNAHeader) + TEMP_STACK_SIZE) ||
-        !Z80Bus::transferSnaData(pFile, ZX_SCREEN_ADDRESS_START + TEMP_STACK_SIZE,
-                                 ZX_SPECTRUM_48K_TOTAL_MEMORY - TEMP_STACK_SIZE,
-                                 ENABLE_LOADING_EFFECTS)) {
-      Z80Bus::pageRam7FFD(0x00);
-      Z80Bus::setStackCommand(0xFFFF);
-      restoreTemporaryStackBytes(damagedScreenBytes);
-      BufferManager::freeToMark(mark);
-      showLoadError(pFile, NULL);
-      return;
-    }
-
-    // The five (or six, when bank 2/5 is duplicated in the front section)
-    // remaining 16K pages are stored in ascending bank-number order.
-    if (!pFile->seekSet(SNA_128K_BANKS_OFFSET)) {
-      Z80Bus::pageRam7FFD(0x00);
-      Z80Bus::setStackCommand(0xFFFF);
-      restoreTemporaryStackBytes(damagedScreenBytes);
-      BufferManager::freeToMark(mark);
-      showLoadError(pFile, NULL);
-      return;
-    }
-
-    for (uint8_t bank = 0; bank < 8; ++bank) {
-      if (bank == 2 || bank == 5 || bank == currentBank) continue;
-
-      const uint8_t bankPagingValue = (workingPagingValue & 0x10) | bank;
-      Z80Bus::pageRam7FFD(bankPagingValue);
-      if (!Z80Bus::transferSnaData(pFile, 0xC000, SNA_128K_BANK_SIZE,  ENABLE_LOADING_EFFECTS)) {
-        Z80Bus::pageRam7FFD(0x00);
-        Z80Bus::setStackCommand(0xFFFF);
-        restoreTemporaryStackBytes(damagedScreenBytes);
-        BufferManager::freeToMark(mark);
-        showLoadError(pFile, NULL);
-        return;
-      }
-    }
-
-    // Restore the exact paging state from the SNA last. This also reinstates
-    // the original shadow-screen/ROM selection and honours the snapshot's lock bit.
-    Z80Bus::pageRam7FFD(pagingValue);
-  }
-
-  launchSnapshot(regs, damagedScreenBytes, mark);
 }
 
 // ---------------------
@@ -518,7 +267,7 @@ void handleZ80File(FatFile* pFile) {
 
   if (ver != Z80_VERSION_UNKNOWN && checkZ80FileValidity(pFile, &headerInfo)) {
     // Setup TEMP STACK before sending snapshot data over
-    Z80Bus::setStackCommand(ZX_SCREEN_ADDRESS_START + TEMP_STACK_SIZE);
+    Snapshot::setTempStack();
     uint16_t  mark = BufferManager::getMark();
     Z80Registers* regs = (Z80Registers*)BufferManager::allocate(sizeof(Z80Registers));
     regs->Z80Snapshot = true;
@@ -528,16 +277,17 @@ void handleZ80File(FatFile* pFile) {
 
     // Easer to scrape first 3 bytes from screen 0x4000, as above .z80 file
     // data sent to convertSendZ80toSNA() is compressed!
-    uint8_t damagedScreenBytes[TEMP_STACK_SIZE];
+    uint8_t damagedScreenBytes[Snapshot::TEMP_STACK_SIZE];
     RequestSendDataPacket pkt(sizeof(damagedScreenBytes),ZX_SCREEN_ADDRESS_START);
     Z80Bus::sendBytes8((uint8_t*)&pkt, sizeof(pkt));  // send request for N bytes of data
     damagedScreenBytes[0] = Z80Bus::get_IO_Byte();
     damagedScreenBytes[1] = Z80Bus::get_IO_Byte();
     damagedScreenBytes[2] = Z80Bus::get_IO_Byte();
 
-    launchSnapshot(regs, damagedScreenBytes, mark);
+    Snapshot::launch(regs, damagedScreenBytes, mark);
   } else {
-    showLoadError(pFile, &headerInfo);
+    const bool is128K = SnapZ80::getMachineDetails(headerInfo.version, headerInfo.hw_mode) == MACHINE_128K;
+    Snapshot::showLoadError(pFile, is128K ? F("128K not supported") : nullptr);
   }
 }
 
