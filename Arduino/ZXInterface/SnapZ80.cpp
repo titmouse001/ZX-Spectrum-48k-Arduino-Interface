@@ -79,17 +79,18 @@ Z80HeaderVersion readZ80Header(FatFile* pFile, Z80HeaderInfo* info) {
   }
 
   // V2/V3: PC == 0, followed by [len lo, len hi, PC lo, PC hi, hw mode] then the rest of the extended header
-  uint8_t ext[5];
+  uint8_t ext[6];
   if (pFile->read(ext, sizeof(ext)) != sizeof(ext)) return Z80_VERSION_UNKNOWN;
 
   const uint16_t extLen = ext[0] | ((uint16_t)ext[1] << 8);
-  if (extLen < 3) return Z80_VERSION_UNKNOWN;
+  if (extLen < 4) return Z80_VERSION_UNKNOWN;
 
-  if (extLen > 3 && !pFile->seekCur(extLen - 3)) return Z80_VERSION_UNKNOWN;
+  if (extLen > 4 && !pFile->seekCur(extLen - 4)) return Z80_VERSION_UNKNOWN;
 
   info->pc_low = ext[2 + Z80_EXT_PC_LOW];
   info->pc_high = ext[2 + Z80_EXT_PC_HIGH];
   info->hw_mode = ext[2 + Z80_EXT_HW_MODE];
+  info->pagingValue = ext[2 + Z80_EXT_7FFD_PORT];
   info->isV1Compressed = false;
   info->version = (extLen == Z80_V2_HEADERLENGTH) ? Z80_VERSION_2 : Z80_VERSION_3;
   return info->version;
@@ -144,25 +145,38 @@ uint32_t locateV1Terminator(FatFile* pFile, uint32_t startPos) {
 }
 
 // V2/V3: walk every [len:2][page:1][payload] block to make sure the file isn't truncated
-bool validateBlocks(FatFile* pFile) {
+bool validateBlocks(FatFile* pFile, bool is128K) {
+  uint8_t pageMask = 0;
   while (pFile->available()) {
     uint8_t hdr[3];
     if (pFile->read(hdr, sizeof(hdr)) != sizeof(hdr)) return false;
     const uint16_t storedLen = hdr[0] | ((uint16_t)hdr[1] << 8);
+    if (is128K && hdr[2] >= 3 && hdr[2] <= 10) {
+      const uint8_t mask = (uint8_t)(1U << (hdr[2] - 3));
+      if (pageMask & mask) return false;
+      pageMask |= mask;
+    }
     if (!pFile->seekCur(blockPayloadLength(storedLen))) return false;
   }
-  return true;
+  // A 128K snapshot must contain all eight RAM banks (pages 3 to 10).
+  return !is128K || pageMask == 0xFF;
 }
 
 // Fills in v1PayloadLength for compressed V1 files. File position is restored.
-bool checkZ80FileValidity(FatFile* pFile, Z80HeaderInfo* info) {
-  if (getMachineDetails(info->version, info->hw_mode) != MACHINE_48K) return false;
+bool checkZ80FileValidity(FatFile* pFile, Z80HeaderInfo* info,
+                          const __FlashStringHelper** reason) {
+  const MachineType machine = getMachineDetails(info->version, info->hw_mode);
+  if (machine == MACHINE_UNKNOWN) return false;
+  if (machine == MACHINE_128K && !Z80Bus::has128KBanking()) {
+    *reason = F("Requires 128K Spectrum");
+    return false;
+  }
 
   const uint32_t startPos = pFile->curPosition();
   bool ok;
 
   if (info->version >= Z80_VERSION_2) {
-    ok = validateBlocks(pFile);
+    ok = validateBlocks(pFile, machine == MACHINE_128K);
   } else if (info->isV1Compressed) {
     info->v1PayloadLength = locateV1Terminator(pFile, startPos);
     // decodeRLE tracks its source length in 16 bits, so refuse (rather than truncate) anything larger
@@ -275,8 +289,8 @@ bool decodeRLE(FatFile* pFile, uint16_t sourceLength, uint16_t address) {
   return ok;
 }
 
-// V2/V3: read one block and send it. Only the 48K pages (4, 5, 8) are used; others are skipped.
-BlockReadResult readAndWriteBlock(FatFile* pFile) {
+// V2/V3: stream one 48K or 128K page; ROM and unused pages are skipped.
+BlockReadResult readAndWriteBlock(FatFile* pFile, bool is128K, uint8_t pagingValue) {
   uint8_t hdr[3];  // stored length (2 bytes), page number (1 byte)
   if (pFile->read(hdr, sizeof(hdr)) != sizeof(hdr)) {
     return pFile->available() ? BLOCK_ERROR : BLOCK_END_OF_FILE;
@@ -284,12 +298,22 @@ BlockReadResult readAndWriteBlock(FatFile* pFile) {
 
   const uint16_t storedLen = hdr[0] | ((uint16_t)hdr[1] << 8);
   uint16_t address;
-  switch (hdr[2]) {
-    case 8: address = 0x4000; break;
-    case 4: address = 0x8000; break;
-    case 5: address = 0xC000; break;
-    default:
+  if (is128K) {
+    if (hdr[2] < 3 || hdr[2] > 10) {
       return pFile->seekCur(blockPayloadLength(storedLen)) ? BLOCK_UNSUPPORTED_PAGE : BLOCK_ERROR;
+    }
+    // Z80 pages 3..10 are RAM banks 0..7. Map each into the $C000 window.
+    // Keep the ROM and display selections, but don't propagate the paging lock.
+    Z80Bus::pageRam7FFD((pagingValue & 0x18) | (hdr[2] - 3));
+    address = 0xC000;
+  } else {
+    switch (hdr[2]) {
+      case 8: address = 0x4000; break;
+      case 4: address = 0x8000; break;
+      case 5: address = 0xC000; break;
+      default:
+        return pFile->seekCur(blockPayloadLength(storedLen)) ? BLOCK_UNSUPPORTED_PAGE : BLOCK_ERROR;
+    }
   }
 
   const bool ok = (storedLen == UNCOMPRESSED_FLAG) ? sendRawBytes(pFile, PAGE_SIZE_16K, address)
@@ -300,11 +324,15 @@ BlockReadResult readAndWriteBlock(FatFile* pFile) {
 // Send all of the snapshot's RAM (the file must be positioned just after the header)
 bool sendMemory(FatFile* pFile, const Z80HeaderInfo& info) {
   if (info.version >= Z80_VERSION_2) {
+    const bool is128K = getMachineDetails(info.version, info.hw_mode) == MACHINE_128K;
     BlockReadResult r;
     do {
-      r = readAndWriteBlock(pFile);
+      r = readAndWriteBlock(pFile, is128K, info.pagingValue);
     } while (r == BLOCK_SUCCESS || r == BLOCK_UNSUPPORTED_PAGE);
-    return r == BLOCK_END_OF_FILE;
+
+    const bool ok = r == BLOCK_END_OF_FILE;
+    if (is128K) Z80Bus::pageRam7FFD(ok ? info.pagingValue : 0x00);
+    return ok;
   }
 
   return info.isV1Compressed ? decodeRLE(pFile, (uint16_t)info.v1PayloadLength, ZX_SCREEN_ADDRESS_START)
@@ -372,9 +400,10 @@ MachineType getMachineDetails(uint8_t version, uint8_t hwMode) {
 void load(FatFile* pFile) {
   Z80HeaderInfo info;
 
-  if (readZ80Header(pFile, &info) == Z80_VERSION_UNKNOWN || !checkZ80FileValidity(pFile, &info)) {
-    const bool is128K = getMachineDetails(info.version, info.hw_mode) == MACHINE_128K;
-    Snapshot::showLoadError(pFile, is128K ? F("128K not supported") : nullptr);
+  const __FlashStringHelper* reason = nullptr;
+  if (readZ80Header(pFile, &info) == Z80_VERSION_UNKNOWN ||
+      !checkZ80FileValidity(pFile, &info, &reason)) {
+    Snapshot::showLoadError(pFile, reason);
     return;
   }
 

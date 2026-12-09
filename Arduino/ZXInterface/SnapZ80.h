@@ -82,6 +82,7 @@ struct Z80HeaderInfo {
 	uint8_t pc_low = 0;
 	uint8_t pc_high = 0;
 	uint8_t hw_mode = 0;
+	uint8_t pagingValue = 0;  // Last write to 7FFD (128K snapshots)
 	bool isV1Compressed = false;
 	uint32_t v1PayloadLength = 0;
 	Z80V1Header headerV1Data;
@@ -89,7 +90,7 @@ struct Z80HeaderInfo {
 
 MachineType getMachineDetails(uint8_t version, uint8_t hwMode);
 
-// Validate, convert and launch a .Z80 snapshot (v1/v2/v3, 48K only).
+// Validate, convert and launch a .Z80 snapshot (v1/v2/v3, 48K and 128K).
 // Shows a load error (and returns) if the file is invalid or unsupported.
 void load(FatFile* pFile);
 
