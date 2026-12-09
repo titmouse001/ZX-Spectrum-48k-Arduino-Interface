@@ -1,5 +1,5 @@
-#ifndef Z80_NAPSHOT_H
-#define Z80_NAPSHOT_H
+#ifndef Z80_SNAPSHOT_H
+#define Z80_SNAPSHOT_H
 
 #include <stdint.h>
 #include "Constants.h"
@@ -78,27 +78,20 @@ static_assert(sizeof(Z80V1Header) == 30, "Z80V1Header must be exactly 30 bytes")
 
 // Z80HeaderInfo: internal working structure - does not map to the Z80Snapshot formats
 struct Z80HeaderInfo {
-	Z80HeaderVersion version;
-	uint8_t pc_low;
-	uint8_t pc_high;
-	uint8_t hw_mode;
-	bool isV1Compressed;
+	Z80HeaderVersion version = Z80_VERSION_UNKNOWN;
+	uint8_t pc_low = 0;
+	uint8_t pc_high = 0;
+	uint8_t hw_mode = 0;
+	bool isV1Compressed = false;
 	uint32_t v1PayloadLength = 0;
-
-	//uint8_t headerV1Data[Z80_V1_HEADERLENGTH];
 	Z80V1Header headerV1Data;
 };
 
-MachineType getMachineDetails(int8_t z80_version, uint8_t Z80_EXT_HW_MODE);
-bool checkZ80FileValidity(FatFile* pFile, Z80HeaderInfo* headerInfo);
-Z80HeaderVersion readZ80Header(FatFile* pFile, Z80HeaderInfo* headerInfo);
-uint32_t locateV1Terminator(FatFile* pFile, uint32_t start_pos);
-BlockReadResult readAndWriteBlock(FatFile* pFile);
-bool convertSendZ80toSNA(FatFile* pFile, Z80HeaderInfo* headerInfo, Z80Registers* regs);
-void decodeRLE_core(FatFile* pFile, uint16_t sourceLengthLimit, uint16_t currentAddress);
-void sendRawBytes_core(FatFile* pFile, uint16_t length, uint16_t currentAddress);
+MachineType getMachineDetails(uint8_t version, uint8_t hwMode);
 
-void convertZ80HeaderToSna(const Z80V1Header* z80Header_v1, Z80Registers* regs);
+// Validate, convert and launch a .Z80 snapshot (v1/v2/v3, 48K only).
+// Shows a load error (and returns) if the file is invalid or unsupported.
+void load(FatFile* pFile);
 
 }
 

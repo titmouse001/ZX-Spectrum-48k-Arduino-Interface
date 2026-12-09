@@ -149,7 +149,7 @@ void loop() {
     } else if (strcasecmp(extension, "sna") == 0) {
      SnapSNA::load(pFile);
     } else if (strcasecmp(extension, "z80") == 0) {
-      handleZ80File(pFile);
+      SnapZ80::load(pFile);
     } else if (strcasecmp(extension, "psg") == 0) {
       PsgPlayer::play(pFile);
     } else if (strcasecmp(extension, "bmp") == 0) {
@@ -253,41 +253,6 @@ void handleAyStream(FatFile* pFile, int16_t songNumber) {
     Utils::clearScreen(COL::BLACK_WHITE);
     Draw::text_P(0, 0, F("AY load error"));
     Menu::waitForAnyKey();
-  }
-}
-
-// ---------------------
-// .Z80 FILE
-// ---------------------
-void handleZ80File(FatFile* pFile) {
- // Utils::clearScreen(0);
-
-  SnapZ80::Z80HeaderInfo headerInfo;
-  uint8_t ver = readZ80Header(pFile, &headerInfo);
-
-  if (ver != Z80_VERSION_UNKNOWN && checkZ80FileValidity(pFile, &headerInfo)) {
-    // Setup TEMP STACK before sending snapshot data over
-    Snapshot::setTempStack();
-    uint16_t  mark = BufferManager::getMark();
-    Z80Registers* regs = (Z80Registers*)BufferManager::allocate(sizeof(Z80Registers));
-    regs->Z80Snapshot = true;
-
-    SnapZ80::convertSendZ80toSNA(pFile, &headerInfo, regs);
-    SnapZ80::convertZ80HeaderToSna(&headerInfo.headerV1Data, regs);
-
-    // Easer to scrape first 3 bytes from screen 0x4000, as above .z80 file
-    // data sent to convertSendZ80toSNA() is compressed!
-    uint8_t damagedScreenBytes[Snapshot::TEMP_STACK_SIZE];
-    RequestSendDataPacket pkt(sizeof(damagedScreenBytes),ZX_SCREEN_ADDRESS_START);
-    Z80Bus::sendBytes8((uint8_t*)&pkt, sizeof(pkt));  // send request for N bytes of data
-    damagedScreenBytes[0] = Z80Bus::get_IO_Byte();
-    damagedScreenBytes[1] = Z80Bus::get_IO_Byte();
-    damagedScreenBytes[2] = Z80Bus::get_IO_Byte();
-
-    Snapshot::launch(regs, damagedScreenBytes, mark);
-  } else {
-    const bool is128K = SnapZ80::getMachineDetails(headerInfo.version, headerInfo.hw_mode) == MACHINE_128K;
-    Snapshot::showLoadError(pFile, is128K ? F("128K not supported") : nullptr);
   }
 }
 

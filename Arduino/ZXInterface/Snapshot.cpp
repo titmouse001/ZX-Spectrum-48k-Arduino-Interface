@@ -1,12 +1,12 @@
 #include "Snapshot.h"
 #include "Utils.h"
-#include "Menu.h"
+#include "menu.h"
 #include "InGamePauseMenu.h"
 #include "Draw.h"
 #include "BufferManager.h"
 #include "Z80Bus.h"
 #include "PacketTypes.h"
-#include "pin.h"
+#include "Pin.h"
 
 // -------------------------------------------------------------------------------------
 // NOTES: Before restoring a snapshot we must relocate the Spectrum's Z80 stack to a safe
