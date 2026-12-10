@@ -165,15 +165,15 @@ bool Utils::loadMemory(const char* filename, uint16_t address, uint16_t size) {
 
     while (totalRemaining > 0) {
       uint16_t bytesToRead = (totalRemaining < FILE_READ_BUFFER_SIZE) ? totalRemaining : FILE_READ_BUFFER_SIZE;
-      uint16_t bytesRead = file.read(buf, bytesToRead);
-      if (bytesRead == 0) break;
+      int16_t bytesRead = file.read(buf, bytesToRead);
+      if (bytesRead <= 0) break;
       Z80Bus::rleOptimisedTransfer(bytesRead, currentAddress, buf, CMD_Copy);
       currentAddress += bytesRead;
       totalRemaining -= bytesRead;
     }
     file.close();
     BufferManager::freeToMark(mark);
-    return true;
+    return (totalRemaining == 0);
   }
 
   return false;
@@ -459,7 +459,7 @@ void Utils::streamZ80ToFile(FatFile& f, uint16_t addr, uint16_t size) {
 }
 
 // optimsed for 256x192 only (1bit) 
-__attribute__((optimize("-Ofast")))
+//__attribute__((optimize("-Ofast")))  // with adds another 682 bytes
 bool Utils::loadBmpToScreen(FatFile& file) {
 
 //  const uint32_t start = millis();

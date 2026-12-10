@@ -174,22 +174,20 @@ void Z80Bus::SetBorderColour(uint8_t col) {
     Z80Bus::sendBytes8(reinterpret_cast<uint8_t*>(&pkt), sizeof(pkt));
 }
 
-void Z80Bus::transferSnaData(FatFile* pFile, bool borderLoadingEffect, uint8_t skipIntialBytes) {
+// Transfer data to Spectrum RAM
+void Z80Bus::transferSnaData(FatFile* pFile, bool borderLoadingEffect,
+                             uint8_t skipIntialBytes) {
   const uint8_t cmd = borderLoadingEffect ? CMD_Transfer : CMD_Copy;
   const uint16_t mark = BufferManager::getMark();
-  constexpr uint8_t BUFFER_SIZE_U8 = 255;
-  uint8_t* Buf = BufferManager::allocate(BUFFER_SIZE_U8);
+  uint8_t* Buf = BufferManager::allocate(FILE_READ_BUFFER_SIZE);
   uint16_t currentAddress = ZX_SCREEN_ADDRESS_START + skipIntialBytes;
-
-  // Transfer data to Spectrum RAM
-  while (pFile->available()) {
-    uint16_t bytesRead = pFile->read(Buf, BUFFER_SIZE_U8);
-    rleOptimisedTransfer(bytesRead, currentAddress, Buf, cmd);
+  int16_t bytesRead;
+  while ((bytesRead = pFile->read(Buf, FILE_READ_BUFFER_SIZE)) > 0) {
+    rleOptimisedTransfer((uint8_t)bytesRead, currentAddress, Buf, cmd);
     currentAddress += bytesRead;
   }
   BufferManager::freeToMark(mark);
 }
-
 
 // 128K SNA loading - writes 16K RAM bank via $C000.
 bool Z80Bus::transferSnaData(FatFile* pFile, uint16_t destination,

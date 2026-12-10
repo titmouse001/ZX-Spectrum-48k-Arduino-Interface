@@ -123,15 +123,15 @@ bool SdCardSupport::copyScratchTo(FatFile& dir, const char* toFileName) {
   uint8_t* buf = BufferManager::allocate(FILE_READ_BUFFER_SIZE);
 
   bool success = true;
-  uint8_t bytesRead; // buffer size is of type uint8_t
-  // NOTE: open() puts the pointer at byte 0
+  int16_t  bytesRead;
   while ((bytesRead = file.read(buf, FILE_READ_BUFFER_SIZE)) > 0) {
     if (destFile.write(buf, bytesRead) != bytesRead) {
       success = false;
       break;
     }
   }
-
+  if (bytesRead < 0) success = false;
+  
   BufferManager::freeToMark(mark);
   destFile.close();
   file.close();
