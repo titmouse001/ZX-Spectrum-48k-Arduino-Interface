@@ -78,6 +78,16 @@ class SdSpiArduinoDriver {
    *
    * \param[in] maxSck Maximum SCK frequency.
    */
+
+// ZXInterface footprint savings:
+#if defined(SD_USE_CUSTOM_SPI) && defined(__AVR__)
+  // Direct-register AVR version: keeps the SPCR/SPSR values (no SPISettings/SPIClass).
+  void setSckSpeed(uint32_t maxSck);
+
+ private:
+  uint8_t m_spcr = 0;
+  uint8_t m_spsr = 0;
+#else
   void setSckSpeed(uint32_t maxSck) {
     m_spiSettings = SPISettings(maxSck, MSBFIRST, SPI_MODE0);
   }
@@ -85,6 +95,7 @@ class SdSpiArduinoDriver {
  private:
   SPIClass* m_spi = nullptr;
   SPISettings m_spiSettings;
+#endif
 };
 /** Typedef for use of SdSpiArduinoDriver */
 typedef SdSpiArduinoDriver SdSpiDriver;

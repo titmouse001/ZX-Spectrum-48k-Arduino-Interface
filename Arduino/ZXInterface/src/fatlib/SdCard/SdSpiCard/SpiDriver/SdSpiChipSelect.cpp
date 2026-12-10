@@ -23,13 +23,20 @@
  * DEALINGS IN THE SOFTWARE.
  */
 #include "SdSpiDriver.h"
+#include "../../../../../digitalWriteFast.h"
+#include "../../../../../Pin.h"
+
+ 
+// ZXInterface direct-register savings made here!
+
+
 #if ENABLE_ARDUINO_FEATURES
 #if SD_CHIP_SELECT_MODE == 0
 //------------------------------------------------------------------------------
-void sdCsInit(SdCsPin_t pin) { pinMode(pin, OUTPUT); }
+void sdCsInit(SdCsPin_t) { pinModeFast(Pin::SD_CARD_CS, OUTPUT); }
 //------------------------------------------------------------------------------
-void sdCsWrite(SdCsPin_t pin, bool level) {
-  digitalWrite(pin, level ? HIGH : LOW);
+void sdCsWrite(SdCsPin_t, bool level) {
+  digitalWriteFast(Pin::SD_CARD_CS, level);
 }
 #elif SD_CHIP_SELECT_MODE == 1
 //------------------------------------------------------------------------------

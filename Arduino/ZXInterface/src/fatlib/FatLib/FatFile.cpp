@@ -585,7 +585,6 @@ bool FatFile::openCachedEntry(FatFile* dirFile, uint16_t dirIndex,
     }
     m_attributes |= FS_ATTRIB_ARCHIVE;
   }
-  m_flags |= (oflag & O_APPEND) ? FILE_FLAG_APPEND : 0;
 
   m_dirSector = m_vol->cacheSectorNumber();
 
@@ -593,21 +592,10 @@ bool FatFile::openCachedEntry(FatFile* dirFile, uint16_t dirIndex,
   firstCluster = ((Cluster_t)getLe16(dir->firstClusterHigh) << 16) |
                  getLe16(dir->firstClusterLow);
 
-  if (oflag & O_TRUNC) {
-    if (firstCluster && !m_vol->freeChain(firstCluster)) {
-      DBG_FAIL_MACRO;
-      goto fail;
-    }
-    // need to update directory entry
-    m_flags |= FILE_FLAG_DIR_DIRTY;
-  } else {
-    m_firstCluster = firstCluster;
-    m_fileSize = getLe32(dir->fileSize);
-  }
-  if ((oflag & O_AT_END) && !seekSet(m_fileSize)) {
-    DBG_FAIL_MACRO;
-    goto fail;
-  }
+  // ZXInterface: O_TRUNC / O_AT_END are not supported (saves freeChain + seek code).
+  // (more change made in "SdSpiArduinoDriver.h", "SdSpiAvr.h" , "SdSpiChipSelect.cpp")
+  m_firstCluster = firstCluster;
+  m_fileSize = getLe32(dir->fileSize);
   return true;
 
 fail:
@@ -825,8 +813,7 @@ int FatFile::readPrivate(void* buf, size_t nbyte, DirFat_t** cache) {
       }
       sector = m_vol->clusterStartSector(m_curCluster) + sectorOfCluster;
     }
-    if (offset != 0 || toRead < m_vol->bytesPerSector() ||
-        sector == m_vol->cacheSectorNumber()) {
+    {
       // amount to be read from current sector
       n = m_vol->bytesPerSector() - offset;
       if (n > toRead) {
@@ -844,28 +831,6 @@ int FatFile::readPrivate(void* buf, size_t nbyte, DirFat_t** cache) {
         *cache = reinterpret_cast<DirFat_t*>(src);
       } else {
         memcpy(dst, src, n);
-      }
-#if USE_MULTI_SECTOR_IO
-    } else if (toRead >= 2 * m_vol->bytesPerSector()) {
-      size_t ns = toRead >> m_vol->bytesPerSectorShift();
-      if (!isRootFixed()) {
-        size_t mb = m_vol->sectorsPerCluster() - sectorOfCluster;
-        if (mb < ns) {
-          ns = mb;
-        }
-      }
-      n = ns << m_vol->bytesPerSectorShift();
-      if (!m_vol->cacheSafeRead(sector, dst, ns)) {
-        DBG_FAIL_MACRO;
-        goto fail;
-      }
-#endif  // USE_MULTI_SECTOR_IO
-    } else {
-      // read single sector
-      n = m_vol->bytesPerSector();
-      if (!m_vol->cacheSafeRead(sector, dst)) {
-        DBG_FAIL_MACRO;
-        goto fail;
       }
     }
     dst += n;
@@ -1371,13 +1336,6 @@ size_t FatFile::write(const void* buf, size_t nbyte) {
     DBG_FAIL_MACRO;
     goto fail;
   }
-  // seek to end of file if append flag
-  if ((m_flags & FILE_FLAG_APPEND)) {
-    if (!seekSet(m_fileSize)) {
-      DBG_FAIL_MACRO;
-      goto fail;
-    }
-  }
   // Don't exceed max fileSize.
   if (nbyte > (0XFFFFFFFF - m_curPosition)) {
     DBG_FAIL_MACRO;
@@ -1431,8 +1389,8 @@ size_t FatFile::write(const void* buf, size_t nbyte) {
     // sector for data write
     Sector_t sector = m_vol->clusterStartSector(m_curCluster) + sectorOfCluster;
 
-    if (sectorOffset != 0 || nToWrite < m_vol->bytesPerSector()) {
-      // partial sector - must use cache
+    {
+      // always use the cache
       // max space in sector
       n = m_vol->bytesPerSector() - sectorOffset;
       // lesser of space and amount to write
@@ -1461,27 +1419,6 @@ size_t FatFile::write(const void* buf, size_t nbyte) {
           DBG_FAIL_MACRO;
           goto fail;
         }
-      }
-#if USE_MULTI_SECTOR_IO
-    } else if (nToWrite >= 2 * m_vol->bytesPerSector()) {
-      // use multiple sector write command
-      size_t maxSectors = m_vol->sectorsPerCluster() - sectorOfCluster;
-      size_t nSector = nToWrite >> m_vol->bytesPerSectorShift();
-      if (nSector > maxSectors) {
-        nSector = maxSectors;
-      }
-      n = nSector << m_vol->bytesPerSectorShift();
-      if (!m_vol->cacheSafeWrite(sector, src, nSector)) {
-        DBG_FAIL_MACRO;
-        goto fail;
-      }
-#endif  // USE_MULTI_SECTOR_IO
-    } else {
-      // use single sector write command
-      n = m_vol->bytesPerSector();
-      if (!m_vol->cacheSafeWrite(sector, src)) {
-        DBG_FAIL_MACRO;
-        goto fail;
       }
     }
     m_curPosition += n;

@@ -22,23 +22,55 @@
  * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
  * DEALINGS IN THE SOFTWARE.
  */
+
+
+// ZXInterface SPI direct-register footprint savings made here!
+
+
 // Use of in-line for AVR to save flash.
 #define nop asm volatile("nop\n\t")
 //------------------------------------------------------------------------------
 inline void SdSpiArduinoDriver::activate() {
-  SPI.beginTransaction(m_spiSettings);
+  SPCR = m_spcr;
+  SPSR = m_spsr;
+}
+//------------------------------------------------------------------------------
+// Pick the fastest SPI clock divider (/2../128) that does not exceed maxSck.
+// Same result as SPISettings, but without the 32-bit divide.
+inline void SdSpiArduinoDriver::setSckSpeed(uint32_t maxSck) {
+  uint8_t n = 6;  // /128
+  if (maxSck >= F_CPU / 2UL) n = 0;
+  else if (maxSck >= F_CPU / 4UL) n = 1;
+  else if (maxSck >= F_CPU / 8UL) n = 2;
+  else if (maxSck >= F_CPU / 16UL) n = 3;
+  else if (maxSck >= F_CPU / 32UL) n = 4;
+  else if (maxSck >= F_CPU / 64UL) n = 5;
+  // n: 0=/2 1=/4 2=/8 3=/16 4=/32 5=/64 6=/128
+  m_spcr = _BV(SPE) | _BV(MSTR) | (n >> 1);       // SPR1:0, SPI mode 0, MSB first
+  m_spsr = (n < 6 && !(n & 1)) ? _BV(SPI2X) : 0;  // double speed for /2 /8 /32
 }
 //------------------------------------------------------------------------------
 inline void SdSpiArduinoDriver::begin(SdSpiConfig spiConfig) {
   (void)spiConfig;
-  SPI.begin();
+  // As SPIClass::begin(): SS (D10/PB2) must stay an OUTPUT or the AVR drops to slave mode.
+  if (!(DDRB & _BV(PB2))) PORTB |= _BV(PB2);
+  DDRB |= _BV(PB2);
+  SPCR |= _BV(MSTR);
+  SPCR |= _BV(SPE);
+  DDRB |= _BV(PB5) | _BV(PB3);  // SCK, MOSI (MISO overrides to input)
+  // NOTE: SdSpiCard::begin() calls setSckSpeed() BEFORE this, so m_spcr/m_spsr are already set.
 }
 //------------------------------------------------------------------------------
-inline void SdSpiArduinoDriver::deactivate() { SPI.endTransaction(); }
+inline void SdSpiArduinoDriver::deactivate() {}
 //------------------------------------------------------------------------------
-inline void SdSpiArduinoDriver::end() { SPI.end(); }
+inline void SdSpiArduinoDriver::end() { SPCR &= ~_BV(SPE); }
 //------------------------------------------------------------------------------
-inline uint8_t SdSpiArduinoDriver::receive() { return SPI.transfer(0XFF); }
+inline uint8_t SdSpiArduinoDriver::receive() {
+  SPDR = 0XFF;
+  while (!(SPSR & _BV(SPIF))) {
+  }
+  return SPDR;
+}
 //------------------------------------------------------------------------------
 inline uint8_t SdSpiArduinoDriver::receive(uint8_t* buf, size_t count) {
   if (count == 0) {
@@ -82,7 +114,11 @@ inline uint8_t SdSpiArduinoDriver::receive(uint8_t* buf, size_t count) {
   return 0;
 }
 //------------------------------------------------------------------------------
-inline void SdSpiArduinoDriver::send(uint8_t data) { SPI.transfer(data); }
+inline void SdSpiArduinoDriver::send(uint8_t data) {
+  SPDR = data;
+  while (!(SPSR & _BV(SPIF))) {
+  }
+}
 //------------------------------------------------------------------------------
 inline void SdSpiArduinoDriver::send(const uint8_t* buf, size_t count) {
   if (count == 0) {

@@ -37,12 +37,16 @@
 
 // see README.MD for more info
 
-// last mem use was :
-//Sketch uses 28800 bytes (93%) of program storage space. Maximum is 30720 bytes.
+
+// before fatlib savings patch:
+//Sketch uses 29752 bytes (96%) of program storage space. Maximum is 30720 bytes.
 //Global variables use 1436 bytes (70%) of dynamic memory, leaving 612 bytes for local variables. Maximum is 2048 bytes.
+// with fatlib savings patch:
+//Sketch uses 29090 bytes (94%) of program storage space. Maximum is 30720 bytes.
+//Global variables use 1428 bytes (69%) of dynamic memory, leaving 620 bytes for local variables. Maximum is 2048 bytes.
+
 
 // -mcall-prologues
-
 #include <Arduino.h>
 //#include <stdlib.h>
 //#include <avr/wdt.h>
