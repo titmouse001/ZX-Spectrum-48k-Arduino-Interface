@@ -20,11 +20,11 @@
 
 namespace {
 
-constexpr uint16_t RAM_START = 0x4000;
-constexpr uint16_t TEMP_STACK_END = 0x4003;  // $4000-$4002 are restored after launch
+//constexpr uint16_t LOAD_START = 0x4003;
 constexpr uint16_t STUB_ADDR = 0x5B00;
 constexpr uint8_t CHUNK = FILE_READ_BUFFER_SIZE;
 uint16_t activeSongCount = 0;
+uint32_t activeSongNamePos = 0;  // file offset of the NTString song name (0 = none)
 
 const uint8_t STUB_IM1[] PROGMEM = {
     0xF3,              // DI
@@ -47,6 +47,7 @@ const uint8_t STUB_IM2[] PROGMEM = {
 
 struct Tune {
   uint32_t blocks;
+  uint32_t name;  // file offset of song name, 0 if unavailable
   uint16_t sp, init, intr;
   uint8_t hi, lo;
 };
@@ -108,7 +109,7 @@ bool parseSong(FatFile* f, int16_t requestedSongNumber, Tune& t,
 
   // Header
   if (!readAt(f, 0, h, HDR)) goto _fail;
-  if (memcmp(h, "ZXAYEMUL", 8) != 0) goto _fail;
+  if (memcmp(h, ZXAYEMUL, 8) != 0) goto _fail;
 
   // NumOfSongs and FirstSong are both stored as (n-1).
   songCount = (uint16_t)h[16] + 1;
@@ -129,6 +130,9 @@ bool parseSong(FatFile* f, int16_t requestedSongNumber, Tune& t,
   if (!relAt(f, 18, songTable) ||
       !relAt(f, songTable + 4UL * song + 2, descriptor))
     goto _fail;
+
+  // PSongName is optional for our purposes: a bad pointer just means "no title".
+  if (!relAt(f, songTable + 4UL * song, t.name)) t.name = 0;
 
   // --- TSongData (EMUL only) ---------------------------------------------
   //   +0..3   AChan,BChan,CChan,Noise  — Amiga channel mapping, unused
@@ -197,24 +201,11 @@ void sendTransfer(uint16_t address, uint8_t* data, uint8_t length) {
   Z80Bus::sendBytes8(data, length);
 }
 
-bool streamBlock(FatFile* ay, const Block& b, uint8_t* buf,
-                 uint8_t damaged[3]) {
+bool streamBlock(FatFile* ay, const Block& b, uint8_t* buf) {
   uint32_t address = b.address;
   uint32_t source = b.data;
   uint32_t remaining = b.length;
 
-  // Drop ROM bytes. A block may begin in ROM and continue into RAM.
-  if (address < RAM_START) {
-    uint32_t skip = RAM_START - address;
-    if (skip >= remaining) {
-      return true;
-    }
-    address += skip;
-    source += skip;
-    remaining -= skip;
-  }
-
-  // 16-bit Spectrum address space ends at $FFFF.
   if (address >= 0x10000UL) return true;
   if (remaining > 0x10000UL - address) remaining = 0x10000UL - address;
   if (!remaining || !ay->seekSet(source)) return remaining == 0;
@@ -223,20 +214,7 @@ bool streamBlock(FatFile* ay, const Block& b, uint8_t* buf,
     uint8_t n = remaining > CHUNK ? CHUNK : (uint8_t)remaining;
     if (ay->read(buf, n) != n) return false;
 
-    // $4000-$4002 holds the interface's temporary data.
-    // Keep original values, let launch restore those three bytes after RestoreGameAndExecute.
-    for (uint8_t i = 0; i < n; ++i) {
-      uint32_t a = address + i;
-      if (a >= RAM_START && a < TEMP_STACK_END) {
-        damaged[a - RAM_START] = buf[i];
-      }
-    }
-
-    uint32_t sendAt = address < TEMP_STACK_END ? TEMP_STACK_END : address;
-    uint32_t skip = sendAt - address;
-    if (skip < n)
-      sendTransfer((uint16_t)sendAt, buf + skip, (uint8_t)(n - skip));
-
+    sendTransfer((uint16_t)address, buf, n);
     address += n;
     remaining -= n;
   }
@@ -278,35 +256,24 @@ void buildHeader(const Tune& t, uint16_t sp, SNAHeader& h) {
 }
 
 bool streamSongToSpectrum(FatFile* ay, int16_t requestedSongNumber,
-                          Z80Registers* regs, uint8_t damagedScreenBytes[3],
-                          uint16_t& songCount, uint16_t& selectedSongNumber) {
+                          Z80Registers* regs, uint16_t& songCount,
+                          uint16_t& selectedSongNumber, uint32_t& songNamePos) {
   Tune t;
   uint16_t firstBlock;
-  if (!parseSong(ay, requestedSongNumber, t, firstBlock, songCount,
-                 selectedSongNumber))
+  if (!parseSong(ay, requestedSongNumber, t, firstBlock, songCount,  selectedSongNumber))
     return false;
 
+  Z80Bus::sendFillCommand(ZX_SCREEN_ADDRESS_START, (uint16_t)(0x10000UL), 0);
+
   const bool im2 = t.intr == 0;
-  const uint16_t stubEnd =
-      STUB_ADDR + (im2 ? sizeof(STUB_IM2) : sizeof(STUB_IM1));
+  const uint16_t stubEnd = STUB_ADDR + (im2 ? sizeof(STUB_IM2) : sizeof(STUB_IM1));
   uint16_t spBase = t.sp;
   if (spBase < 0x4005 || (spBase >= STUB_ADDR - 1 && spBase <= stubEnd + 16)) {
     spBase = 0xFF00;
   }
   const uint16_t sp = spBase - 2;
-
   uint16_t mark = BufferManager::getMark();
   uint8_t* buf = BufferManager::allocate(CHUNK);
-  if (!buf) {
-    BufferManager::freeToMark(mark);
-    return false;
-  }
-
-  damagedScreenBytes[0] = damagedScreenBytes[1] = damagedScreenBytes[2] = 0;
-
-  // Leave $4000-$4002 as it holds the tiny working stack.
-  Z80Bus::sendFillCommand(TEMP_STACK_END, (uint16_t)(0x10000UL - TEMP_STACK_END), 0);
-
   uint32_t table = t.blocks;
   Block b;
   bool end = false;
@@ -318,7 +285,7 @@ bool streamSongToSpectrum(FatFile* ay, int16_t requestedSongNumber,
     }
     if (!end) {
       any = true;
-      if (!streamBlock(ay, b, buf, damagedScreenBytes)) {
+      if (!streamBlock(ay, b, buf)) {
         BufferManager::freeToMark(mark);
         return false;
       }
@@ -333,6 +300,7 @@ bool streamSongToSpectrum(FatFile* ay, int16_t requestedSongNumber,
   buildHeader(t, sp, regs->header);
   regs->Z80Snapshot = false;  // SNA PC is fetched from [SP] by RestoreGameAndExecute.
   regs->pc_lo = regs->pc_hi = 0;
+  songNamePos = t.name;
   BufferManager::freeToMark(mark);
   return true;
 }
@@ -345,7 +313,7 @@ uint16_t AySna::peekSongCount(FatFile* ay) {
   if (!ay || !ay->seekSet(0) || ay->read(header, sizeof(header)) != sizeof(header)) {
     return 0;
   }
-  if (memcmp(header, "ZXAYEMUL", 8) != 0) { 
+  if (memcmp(header, ZXAYEMUL, 8) != 0) { 
     return 0;
   }
   return (uint16_t)header[16] + 1;  // NumOfSongs is stored as (n - 1).
@@ -356,7 +324,7 @@ uint16_t AySna::peekDefaultSong(FatFile* ay) {
   if (!ay || !ay->seekSet(0) || ay->read(header, sizeof(header)) != sizeof(header)) {
     return 0;
   }
-  if (memcmp(header, "ZXAYEMUL", 8) != 0) {
+  if (memcmp(header, ZXAYEMUL, 8) != 0) {
     return 0;
   }
 
@@ -368,19 +336,40 @@ uint16_t AySna::peekDefaultSong(FatFile* ay) {
   return defaultSong;
 }
 
-bool AySna::streamToSpectrum(FatFile* ay, Z80Registers* regs, uint8_t damagedScreenBytes[3], int16_t songNumber) {
+bool AySna::streamToSpectrum(FatFile* ay, Z80Registers* regs, int16_t songNumber) {
   uint16_t songCount = 0;
   uint16_t selectedSongNumber = 0;
-  if (!streamSongToSpectrum(ay, songNumber, regs, damagedScreenBytes, songCount, selectedSongNumber)){
+  uint32_t songNamePos = 0;
+  if (!streamSongToSpectrum(ay, songNumber, regs, songCount, selectedSongNumber, songNamePos)) {
     return false;
   }
   activeSongCount = songCount;
+  activeSongNamePos = songNamePos;
   return true;
+}
+
+uint8_t AySna::getSongName(FatFile* ay, char* out, uint8_t outSize) {
+  if (!out || !outSize) return 0;
+  out[0] = '\0';
+  if (!ay || !activeSongNamePos || !ay->seekSet(activeSongNamePos)) return 0;
+
+  uint8_t len = 0;
+  while (len < outSize - 1) {
+    int c = ay->read();
+    if (c <= 0) break;  // NUL terminator, EOF or read error
+    // The 5x7 font only covers printable ASCII; anything else would index outside it.
+    out[len++] = (c >= 0x20 && c <= 0x7E) ? (char)c : '?';
+  }
+  out[len] = '\0';
+  return len;
 }
 
 uint16_t AySna::getSongCount() { return activeSongCount; }
 
-void AySna::stop() { activeSongCount = 0; }
+void AySna::stop() {
+  activeSongCount = 0;
+  activeSongNamePos = 0;
+}
 
 /*
 AY-file specifications.

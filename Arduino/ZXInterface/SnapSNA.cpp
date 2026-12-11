@@ -122,8 +122,7 @@ void load(FatFile* pFile) {
     return;
   }
 
-  // Put the Z80 stack in fixed bank 5. Besides protecting the screen bytes,
-  // this keeps the stack valid while the $C000 window is paged to other banks.
+  // Stack to the lower 16KB holding the "normal screen" (bank 5 is Permanently mapped)
   Snapshot::setTempStack();
 
   const __FlashStringHelper* reason = nullptr;

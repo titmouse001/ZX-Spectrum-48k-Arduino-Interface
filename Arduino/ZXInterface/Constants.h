@@ -29,6 +29,9 @@ static const char* SHOTS_FOLDER = "SHOTS";
 // New folder Metadata
 static constexpr char GAMEINFO_DAT[] = "GameInfo.dat";
 
+static constexpr char ZXAYEMUL[] = "ZXAYEMUL";
+
+
 /* -------------------------------------------------
  * ZX Spectrum Screen Attribute Byte Format
  * -------------------------------------------------

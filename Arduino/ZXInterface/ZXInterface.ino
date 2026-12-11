@@ -245,19 +245,30 @@ int16_t selectAyTune_Blocking(uint16_t songCount, uint16_t defaultSong) {
   }
 }
 
+void showAyNowPlaying(FatFile* pFile) {
+  Utils::clearScreen(COL::BLACK_CYAN);
+  Draw::text_P(0, 176-10, F("TUNE:"));
+  Draw::text_P(0, 1, F("Exit: PCB Button"));  // skip over first line - will get used/damaged launching AY tune
+  constexpr uint8_t NAME_MAX = ZX_SCREEN_WIDTH_PIXELS/ FONT_WIDTH_WITH_GAP;
+  uint16_t mark = BufferManager::getMark();
+  char* name = (char*)BufferManager::allocate(NAME_MAX + 1);
+  if (AySna::getSongName(pFile, name, NAME_MAX + 1)) { 
+    Draw::text(0, 176, name);
+  }
+  BufferManager::freeToMark(mark);
+}
 
 // AY is converted and then loaded into Speccy via existing .SNA routines
 void handleAyStream(FatFile* pFile, int16_t songNumber) {
+  
   Snapshot::setTempStack();
   uint16_t mark = BufferManager::getMark();
   Z80Registers* regs = (Z80Registers*)BufferManager::allocate(sizeof(Z80Registers));
-  uint8_t damagedScreenBytes[Snapshot::TEMP_STACK_SIZE];
-  if (AySna::streamToSpectrum(pFile, regs, damagedScreenBytes, songNumber)) {
-//    Utils::clearScreen(COL::BLACK_WHITE);
-//    Draw::text_P(0, 192-20, F("TUNE:") );
-//    Draw::text(32, 192-20,AySna::getSongName());
-//    Draw::text_P(0, 192-8, F("PCB BUTTON TO EXIT") );   
-    Snapshot::launch(regs, damagedScreenBytes, mark);
+  if (AySna::streamToSpectrum(pFile, regs, songNumber)) {
+    showAyNowPlaying(pFile);
+    // Nothing was preserved - undo the launchers mess made to the first 3 screen bytes.
+    uint8_t blankScreenBytes[Snapshot::TEMP_STACK_SIZE] = {0, 0, 0}; 
+    Snapshot::launch(regs, blankScreenBytes, mark);
   } else {
     BufferManager::freeToMark(mark);
     Z80Bus::setStackCommand(0xFFFF);
@@ -265,7 +276,7 @@ void handleAyStream(FatFile* pFile, int16_t songNumber) {
     Draw::text_P(0, 0, F("AY load error"));
     Menu::waitForAnyKey();
   }
-  AySna::stop(); 
+  AySna::stop();
 }
 
 // ---------------------
@@ -274,8 +285,7 @@ void handleAyStream(FatFile* pFile, int16_t songNumber) {
 void handleTxtFile(FatFile* pFile) {
   constexpr uint8_t charHeight = SmallFont::FNT_HEIGHT + SmallFont::FNT_GAP;
   constexpr uint8_t maxLines = ZX_SCREEN_HEIGHT_PIXELS / charHeight;
-  constexpr uint8_t maxChars =
-      ZX_SCREEN_WIDTH_PIXELS / SmallFont::FNT_CHAR_PITCH;
+  constexpr uint8_t maxChars =  ZX_SCREEN_WIDTH_PIXELS / SmallFont::FNT_CHAR_PITCH;
 
   uint16_t mark = BufferManager::getMark();
   char* buf = (char*)BufferManager::allocate(maxChars + 1);
