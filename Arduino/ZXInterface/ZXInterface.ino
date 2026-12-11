@@ -208,7 +208,7 @@ int16_t selectAyTune_Blocking(uint16_t songCount, uint16_t defaultSong) {
   Draw::text_P(TITLE_X, TITLE_Y, F("SELECT TUNE:"));
   Draw::text(TITLE_X + (13*8), TITLE_Y, countText);
   Draw::text_P(INFO_X, INFO_Y, F("Q/A & ENTER=Play"));
-  Draw::text_P(32, EXIT_INFO_Y, F("(NOTE:Interface button exits player)"));
+  //Draw::text_P(32, EXIT_INFO_Y, F("(NOTE:Interface button exits player)"));
 
   uint8_t previousKey = 0;
   while (true) {
@@ -216,7 +216,6 @@ int16_t selectAyTune_Blocking(uint16_t songCount, uint16_t defaultSong) {
     selectedText[4]='/';
     selectedText[5]='\0';
     Draw::text(TITLE_X+(10*8), TITLE_Y, selectedText+1); // +1 to skip +1000 hack
-   // const uint8_t key = Z80Bus::getKeyboard();
     Menu::Button_t key = Menu::getButton();
 
     if (key == Menu::ACTION_NONE) {
@@ -224,11 +223,16 @@ int16_t selectAyTune_Blocking(uint16_t songCount, uint16_t defaultSong) {
     } else if (key != previousKey) {
       previousKey = key;
       if (key ==Menu::BUTTON_BACK || key ==Menu::BUTTON_PAGE_DOWN ) {  //Q
-        if (selectedSong < songCount) ++selectedSong;
+        ++selectedSong;
+        if (selectedSong > songCount) {
+          selectedSong=1;
+        }
       } else if (key == Menu::BUTTON_ADVANCE  || key ==Menu::BUTTON_PAGE_UP   ) {  //A
-        if (selectedSong > 1) --selectedSong;
+        --selectedSong;
+        if (selectedSong == 0 ) {
+          selectedSong = songCount;
+        }
       } else if (key ==  Menu::BUTTON_MENU) {  // ENTER: play the displayed tune
-       // while (Z80Bus::getKeyboard() != 0) Utils::delay16(20);
         Menu::waitForRelease();
         return (int16_t)selectedSong;
       } else {
@@ -245,22 +249,23 @@ int16_t selectAyTune_Blocking(uint16_t songCount, uint16_t defaultSong) {
 // AY is converted and then loaded into Speccy via existing .SNA routines
 void handleAyStream(FatFile* pFile, int16_t songNumber) {
   Snapshot::setTempStack();
-
   uint16_t mark = BufferManager::getMark();
   Z80Registers* regs = (Z80Registers*)BufferManager::allocate(sizeof(Z80Registers));
   uint8_t damagedScreenBytes[Snapshot::TEMP_STACK_SIZE];
-
   if (AySna::streamToSpectrum(pFile, regs, damagedScreenBytes, songNumber)) {
+//    Utils::clearScreen(COL::BLACK_WHITE);
+//    Draw::text_P(0, 192-20, F("TUNE:") );
+//    Draw::text(32, 192-20,AySna::getSongName());
+//    Draw::text_P(0, 192-8, F("PCB BUTTON TO EXIT") );   
     Snapshot::launch(regs, damagedScreenBytes, mark);
-    AySna::stop();  // retained to clear the loader's active-song status
   } else {
-    AySna::stop();
     BufferManager::freeToMark(mark);
     Z80Bus::setStackCommand(0xFFFF);
     Utils::clearScreen(COL::BLACK_WHITE);
     Draw::text_P(0, 0, F("AY load error"));
     Menu::waitForAnyKey();
   }
+  AySna::stop(); 
 }
 
 // ---------------------

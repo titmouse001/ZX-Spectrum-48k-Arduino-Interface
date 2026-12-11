@@ -25,7 +25,6 @@ constexpr uint8_t MENU_DIR_COLOUR = COL::BRIGHT_BLACK_CYAN;
 static uint8_t rowBaseColourCache[SCREEN_TEXT_ROWS]; 
 
 FatFile* Menu::handleMenu() {
- // invalidateCache();
   SdCardSupport::syncRootToDepth();    // Re-synchronize the menu
   Utils::clearScreen(MENU_TEXT_COLOUR);
   uint16_t totalFiles = scanFolder();
@@ -37,7 +36,7 @@ FatFile* Menu::handleMenu() {
     startFileIndex = (currentFileIndex / SCREEN_TEXT_ROWS) * SCREEN_TEXT_ROWS;
   }
 
-  drawFileList(); //(true);
+  drawFileList(); 
   drawHighlightBar();
 
   while (true) {
@@ -51,24 +50,14 @@ FatFile* Menu::handleMenu() {
     Draw::text(0, 16, _c);
 #endif
 
-    //const uint32_t start = millis();
     uint16_t lastIndex = currentFileIndex;
     MenuAction_t action = getMenuAction(totalFiles);
-
-    // if (!SdCardSupport::isInserted()) {
-    //   static constexpr uint8_t clrScreenFlag(true);
-    //   Utils::waitForSDCard_Blocking(clrScreenFlag);  // shows message "INSERT SD CARD"
-    //   action = ACTION_REFRESH_LIST;
-    // }
 
     if (!SdCardSupport::isInserted()) {
       Utils::waitForSDCard_Blocking(true);
       SdCardSupport::resetNavigation();        // depth + history + inSubFolder
-   //   currentFileIndex = 0;
-   //   startFileIndex   = 0;
       buttonHeld       = false;
       buttonDelay      = MAX_REPEAT_KEY_DELAY;
-    //  invalidateCache();
       SdCardSupport::syncRootToDepth();        // re-anchor root on the new card
       Utils::clearScreen(MENU_TEXT_COLOUR);
       totalFiles = scanFolder(true);           // re-count
@@ -83,11 +72,9 @@ FatFile* Menu::handleMenu() {
         if (SdCardSupport::menuPathDepth > 0) {
           SdCardSupport::menuPathDepth--;
           uint16_t exitedFolderIndex = SdCardSupport::menuPathHistory[SdCardSupport::menuPathDepth];
-          
           //invalidateCache();
           SdCardSupport::syncRootToDepth();
           totalFiles = scanFolder(false);  
-          
           // back to the folder we just exited
           currentFileIndex = inSubFolder ? (exitedFolderIndex + 1) : exitedFolderIndex;
           startFileIndex = (currentFileIndex / SCREEN_TEXT_ROWS) * SCREEN_TEXT_ROWS;
@@ -101,7 +88,6 @@ FatFile* Menu::handleMenu() {
           if (SdCardSupport::menuPathDepth < FOLDER_NAV_DEPTH) { 
             SdCardSupport::menuPathHistory[SdCardSupport::menuPathDepth] = selectedIndex;
             SdCardSupport::menuPathDepth++;
-            //invalidateCache();
             SdCardSupport::syncRootToDepth();
             totalFiles = scanFolder(true);  // new subfolder
           } else {
@@ -115,7 +101,7 @@ FatFile* Menu::handleMenu() {
       }
       Menu::waitForRelease();
       Utils::clearScreen(MENU_TEXT_COLOUR); // clear old page
-      drawFileList();//(true);  // full redraw
+      drawFileList();
       drawHighlightBar();
       continue;
     }
@@ -127,7 +113,6 @@ FatFile* Menu::handleMenu() {
       // Selection moved within the current page. Do not rescan the SD card.
       const uint16_t oldRow = lastIndex - startFileIndex;
       const uint16_t newRow = currentFileIndex - startFileIndex;
-
       if (oldRow < SCREEN_TEXT_ROWS) {
         Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START + (oldRow << 5), 32, rowBaseColourCache[oldRow]);
       }
@@ -135,7 +120,7 @@ FatFile* Menu::handleMenu() {
         Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START + (newRow << 5), 32, COL::CYAN_BLACK);
       }
     }
-  //  Utils::delay16(MAX_BUTTON_READ_MILLISECONDS);  // aiming for 50 FPS'ish
+    Utils::delay16(MAX_BUTTON_READ_MILLISECONDS);  // debounce keys !
   }
 }
 
