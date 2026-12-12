@@ -163,7 +163,7 @@ command_PageRam7FFD:
 command_Detect128K:
     jp  Detect128K  ; avoid stack for this one
 Detect128K_RET:
-    // Send result
+    ; Send result
     OUT ($1F), A  ; 0=48K,  1=128K
     HALT
     JP mainloop
