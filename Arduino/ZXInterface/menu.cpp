@@ -2,13 +2,11 @@
 #include "Constants.h"
 #include "Utils.h"
 #include "SdCardSupport.h"
+#include "FolderPath.h"
 #include "BufferManager.h"
 #include "draw.h"
 #include "Z80Bus.h"
-
 #include "PacketTypes.h"
-
-
 
 uint32_t Menu::lastButtonPressTime = 0;
 uint32_t Menu::lastButtonHoldTime = 0;
@@ -16,7 +14,6 @@ uint16_t Menu::buttonDelay = MAX_REPEAT_KEY_DELAY;
 uint16_t Menu::currentFileIndex = 0;
 uint16_t Menu::startFileIndex = 0;
 bool     Menu::buttonHeld = false;
-bool     Menu::inSubFolder = false;
 
 constexpr uint8_t MENU_TEXT_COLOUR = COL::BRIGHT_BLACK_WHITE;
 constexpr uint8_t MENU_DIR_COLOUR = COL::BRIGHT_BLACK_CYAN;
@@ -30,7 +27,7 @@ FatFile* Menu::handleMenu() {
   uint16_t totalFiles = scanFolder();
 
   // did the folder contents grow
-  uint16_t virtualTotalFiles = totalFiles + (inSubFolder ? 1 : 0);
+  uint16_t virtualTotalFiles = totalFiles + (FolderPath::inSubFolder() ? 1 : 0);
   if (virtualTotalFiles > 0 && currentFileIndex >= virtualTotalFiles) {
     currentFileIndex = virtualTotalFiles - 1;
     startFileIndex = (currentFileIndex / SCREEN_TEXT_ROWS) * SCREEN_TEXT_ROWS;
@@ -55,7 +52,7 @@ FatFile* Menu::handleMenu() {
 
     if (!SdCardSupport::isInserted()) {
       Utils::waitForSDCard_Blocking(true);
-      SdCardSupport::resetNavigation();        // depth + history + inSubFolder
+      FolderPath::resetToRoot();                     // back to the SD top-level folder
       buttonHeld       = false;
       buttonDelay      = MAX_REPEAT_KEY_DELAY;
       SdCardSupport::syncRootToDepth();        // re-anchor root on the new card
@@ -64,30 +61,26 @@ FatFile* Menu::handleMenu() {
       action     = ACTION_REFRESH_LIST;
     }
 
-
     if (action == ACTION_SELECT_FILE) {
-      bool backOneLevel = (inSubFolder && currentFileIndex == 0);  // Inside folder - first item shows "[/]"
+      bool backOneLevel = (FolderPath::inSubFolder() && currentFileIndex == 0);  // Inside folder - first item shows "[/]"
 
       if (backOneLevel) {
-        if (SdCardSupport::menuPathDepth > 0) {
-          SdCardSupport::menuPathDepth--;
-          uint16_t exitedFolderIndex = SdCardSupport::menuPathHistory[SdCardSupport::menuPathDepth];
-          //invalidateCache();
-          SdCardSupport::syncRootToDepth();
-          totalFiles = scanFolder(false);  
-          // back to the folder we just exited
-          currentFileIndex = inSubFolder ? (exitedFolderIndex + 1) : exitedFolderIndex;
-          startFileIndex = (currentFileIndex / SCREEN_TEXT_ROWS) * SCREEN_TEXT_ROWS;
-        }
+        // backOneLevel implies we are in a sub-folder, so there is always a level to leave.
+        const uint16_t exitedFolderIndex = FolderPath::pop();
+        //invalidateCache();
+        SdCardSupport::syncRootToDepth();
+        totalFiles = scanFolder(false);  
+        // back to the folder we just exited
+        currentFileIndex = FolderPath::inSubFolder() ? (exitedFolderIndex + 1) : exitedFolderIndex;
+        startFileIndex = (currentFileIndex / SCREEN_TEXT_ROWS) * SCREEN_TEXT_ROWS;
       } else {
         // Regular File or Folder selection
-        const uint16_t selectedIndex = inSubFolder ? currentFileIndex - 1 : currentFileIndex;
+        const uint16_t selectedIndex = FolderPath::inSubFolder() ? currentFileIndex - 1 : currentFileIndex;
         FatFile* file = SdCardSupport::openFileByIndex(selectedIndex);
         if (file->isDir()) {
           // Check if we are allowed to go deeper
-          if (SdCardSupport::menuPathDepth < FOLDER_NAV_DEPTH) { 
-            SdCardSupport::menuPathHistory[SdCardSupport::menuPathDepth] = selectedIndex;
-            SdCardSupport::menuPathDepth++;
+          if (FolderPath::canEnter()) { 
+            FolderPath::push(selectedIndex);
             SdCardSupport::syncRootToDepth();
             totalFiles = scanFolder(true);  // new subfolder
           } else {
@@ -100,14 +93,14 @@ FatFile* Menu::handleMenu() {
         }
       }
       Menu::waitForRelease();
-      Utils::clearScreen(MENU_TEXT_COLOUR); // clear old page
+      Utils::clearScreen(MENU_TEXT_COLOUR); 
       drawFileList();
       drawHighlightBar();
       continue;
     }
 
     if (action == ACTION_REFRESH_LIST) {
-      drawFileList();//(true);
+      drawFileList();
       drawHighlightBar();
     } else if (action == ACTION_MOVE_DOWN || action == ACTION_MOVE_UP) {
       // Selection moved within the current page. Do not rescan the SD card.
@@ -120,7 +113,7 @@ FatFile* Menu::handleMenu() {
         Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START + (newRow << 5), 32, COL::CYAN_BLACK);
       }
     }
-    Utils::delay16(MAX_BUTTON_READ_MILLISECONDS);  // debounce keys !
+    Utils::delay16(MAX_BUTTON_READ_MILLISECONDS);  // debounce keys!
   }
 }
 
@@ -148,7 +141,7 @@ void Menu::drawFileList() {
     workingArea[3] = lo;
 
     // Parent-directory indicator
-    if (inSubFolder && startFileIndex == 0) {
+    if (FolderPath::inSubFolder() && startFileIndex == 0) {
         rowBaseColourCache[0] = COL::BRIGHT_BLACK_GREEN;
         Draw::textLine("[/]", workingArea);
 
@@ -161,19 +154,14 @@ void Menu::drawFileList() {
         ++row;
     }
 
-
     uint16_t actualFilesToSkip = startFileIndex;
-    if (inSubFolder && startFileIndex > 0) { 
+    if (FolderPath::inSubFolder() && startFileIndex > 0) { 
         --actualFilesToSkip; 
     }
     
     FatFile& file = SdCardSupport::getFile();
-   // uint16_t filesSkipped = 0;  
-    //while (row < SCREEN_TEXT_ROWS && file.openNext(&root, O_RDONLY)) {
     while (file.openNext(&root, O_RDONLY)) {
         if (!file.isHidden()) {
-          // if (filesSkipped < actualFilesToSkip) {
-          //      ++filesSkipped;
             if (actualFilesToSkip>0) {
               actualFilesToSkip--;
             } else if (row < SCREEN_TEXT_ROWS) {
@@ -212,7 +200,6 @@ void Menu::drawFileList() {
         // need a fillwithStride
     }
 
-
     // Batch-send attribute fills using run-length encoding
     uint16_t attrAddr = ZX_SCREEN_ATTR_ADDRESS_START;
     uint8_t runStart = 0;
@@ -230,7 +217,6 @@ void Menu::drawFileList() {
     // Flush the final remaining run up to SCREEN_TEXT_ROWS
     const uint16_t finalRunLength = (uint16_t)(SCREEN_TEXT_ROWS - runStart) << 5;
     Z80Bus::sendFillCommand(attrAddr, finalRunLength, runColour);
-
     BufferManager::freeToMark(mark);
 }
 
@@ -256,7 +242,7 @@ Menu::MenuAction_t Menu::getMenuAction(uint16_t totalFiles) {
   static Button_t lastButton = BUTTON_NONE;
 
   // +1 to account for when [/] is added to top of list for navigating back to root
-  uint16_t virtualTotalFiles = totalFiles + (inSubFolder ? 1 : 0);  
+  uint16_t virtualTotalFiles = totalFiles + (FolderPath::inSubFolder() ? 1 : 0);  
   const Button_t button = getButton();
 
   if (button == BUTTON_NONE) {

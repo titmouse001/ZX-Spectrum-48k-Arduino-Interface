@@ -1,16 +1,13 @@
 #include <stdint.h>
 #include "SdCardSupport.h"
 #include "BufferManager.h"
-#include "menu.h"
+#include "FolderPath.h"
 #include "Pin.h"
 #include "Utils.h"
 
 SdFat32 SdCardSupport::sd;
 FatFile SdCardSupport::root;
 FatFile SdCardSupport::file;
-
-uint16_t SdCardSupport::menuPathHistory[FOLDER_NAV_DEPTH];
-uint8_t  SdCardSupport::menuPathDepth = 0;
 
 namespace {
   constexpr uint32_t SD_PRESENCE_CACHE_MS = 250;
@@ -36,18 +33,17 @@ bool SdCardSupport::init() { //uint8_t csPin) {
 // syncRootToDepth moves root to the current browser folder
 void SdCardSupport::syncRootToDepth() {
   reopenRoot(); // Reset to "SD:/" top-level root
-  for (uint8_t i = 0; i < menuPathDepth; i++) {
+  for (uint8_t i = 0; i < FolderPath::depth(); i++) {
     // note: openFileByIndex opens using a global 'file' 
-    FatFile* foundFile = SdCardSupport::openFileByIndex(menuPathHistory[i]);
+    FatFile* foundFile = SdCardSupport::openFileByIndex(FolderPath::indexAt(i));
     if (foundFile && foundFile->isDir()) {
       root.move(foundFile); // transfer folder context
     } else {
-      menuPathDepth = 0;
+      FolderPath::resetToRoot();
       reopenRoot();
       break;  // fallback
     }
   }
-  Menu::inSubFolder = (menuPathDepth > 0);
 }
 
 FatFile* SdCardSupport::openFileByIndex(uint16_t searchIndex) {
@@ -157,13 +153,4 @@ bool SdCardSupport::isInserted() {
   // valid for the next 250ms, whether the card is actually present or not
   cardPresenceValid = true; 
   return cachedCardPresent;
-}
-
-
-void SdCardSupport::resetNavigation() {
-  menuPathDepth = 0;
-  for (uint8_t i = 0; i < FOLDER_NAV_DEPTH; ++i) {
-    menuPathHistory[i] = 0;
-  }
-  Menu::inSubFolder = false;
 }

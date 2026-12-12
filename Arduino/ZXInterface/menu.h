@@ -28,29 +28,22 @@ enum Button_t {
 
   static FatFile* handleMenu();
   static Button_t getButton();
-
   static inline void waitForRelease() { while (Menu::getButton() != Menu::BUTTON_NONE);  }
   static inline void waitForAnyKey() { waitForRelease(); while (Menu::getButton() == Menu::BUTTON_NONE);  }
 
-  //static void resetToRoot();
-  static bool inSubFolder;
   static uint16_t currentFileIndex;
 private:
   static uint32_t lastButtonPressTime;
   static uint32_t lastButtonHoldTime;
   static uint16_t buttonDelay;
-  //static uint16_t currentFileIndex;
   static uint16_t startFileIndex;
   static bool buttonHeld;
 
   static void drawFileList(); //bool updateText);
-
   static uint16_t scanFolder(bool reset = false);
   static MenuAction_t getMenuAction(uint16_t totalFiles);
-
   static void drawHighlightBar();
   static void  goPage(bool forward, uint8_t row, uint16_t total);
-  //static void invalidateCache();
 
   };
 

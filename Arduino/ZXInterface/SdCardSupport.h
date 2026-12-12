@@ -17,9 +17,6 @@ static FatFile file;
 
 public:
 
-static uint16_t menuPathHistory[]; 
-static uint8_t  menuPathDepth;
-
 static bool init(); //uint8_t csPin) ;
 
 static void syncRootToDepth();
@@ -37,8 +34,6 @@ static bool findFreeFilename(FatFile& dir,  char* filename);
 static uint16_t countSnapshotFiles();
 static FatFile* openFileByIndex(uint16_t searchIndex);
 static bool openOrCreateDirectory(FatFile& dir, const char* folderName);
-
-static void resetNavigation();  
 
 };
 
