@@ -79,11 +79,10 @@ FatFile& SdCardSupport::closeFile() {
   return file;
 }
 
-FatFile& SdCardSupport::reopenRoot() { 
+void SdCardSupport::reopenRoot() { 
   file.close();
   root.close(); 
   root.openRoot(sd.vol());
-  return root;
 }
 
 bool SdCardSupport::findFreeFilename(FatFile& dir, char* fileName) {
@@ -105,7 +104,7 @@ bool SdCardSupport::findFreeFilename(FatFile& dir, char* fileName) {
 
 bool SdCardSupport::copyScratchTo(FatFile& dir, const char* toFileName) {
   file.close();
-  if (!file.open(&root, SCRATCH_FILE, O_READ)) {
+  if (!file.open(SCRATCH_FILE, O_READ)) {   // in "SD:/", same as Utils::saveMemory/loadMemory
     return false;
   }
 
@@ -136,8 +135,10 @@ bool SdCardSupport::copyScratchTo(FatFile& dir, const char* toFileName) {
 }
 
 bool SdCardSupport::openOrCreateDirectory(FatFile& dir, const char* folderName) {
-  FatFile& root = SdCardSupport::reopenRoot(); //
-  return dir.open(&root, folderName, O_READ) || dir.mkdir(&root, folderName);
+  file.close();  // The shared 'file' is borrowed as the "SD:/" parent handle.
+  const bool ok = file.openRoot(sd.vol()) && (dir.open(&file, folderName, O_READ) || dir.mkdir(&file, folderName));
+  file.close();
+  return ok;
 }
 
 bool SdCardSupport::isInserted() {

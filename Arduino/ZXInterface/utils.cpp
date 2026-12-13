@@ -140,7 +140,6 @@ void Utils::restoreZ80States(Z80Registers* regs) {
 void Utils::saveMemory(const char* filename, uint16_t address, uint16_t size) {
 
   FatFile& file = SdCardSupport::closeFile();
-  FatFile& root = SdCardSupport::reopenRoot();  
 
   while (!file.open(filename, O_CREAT | O_WRONLY | O_TRUNC)) {
     // Can't warn user here - we are in the middle of storing memory!!!
@@ -155,7 +154,6 @@ void Utils::saveMemory(const char* filename, uint16_t address, uint16_t size) {
 
 bool Utils::loadMemory(const char* filename, uint16_t address, uint16_t size) {
   FatFile& file = SdCardSupport::closeFile();
-  SdCardSupport::reopenRoot();
 
   if (!file.open(filename, O_READ)) {
     return false;

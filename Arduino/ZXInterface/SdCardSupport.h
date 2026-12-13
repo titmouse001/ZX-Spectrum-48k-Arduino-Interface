@@ -12,8 +12,10 @@ class SdCardSupport {
 
 private:
 static SdFat32 sd;
-static FatFile root;
-static FatFile file;
+static FatFile root;   // The FILE BROWSER's current folder, NOT always "SD:/" (see syncRootToDepth())
+static FatFile file;   // Shared working file
+
+static void reopenRoot();   // root="SD:/"
 
 public:
 
@@ -25,7 +27,6 @@ static SdFat32& getSd() { return sd; }
 static FatFile& getRoot() { return root; }
 static FatFile& getFile() { return file; }
 static FatFile& closeFile();
-static FatFile& reopenRoot() ;
 
 static bool isInserted();
 static bool copyScratchTo(FatFile& dir, const char* toFileName);
@@ -33,7 +34,11 @@ static bool findFreeFilename(FatFile& dir,  char* filename);
 
 static uint16_t countSnapshotFiles();
 static FatFile* openFileByIndex(uint16_t searchIndex);
-static bool openOrCreateDirectory(FatFile& dir, const char* folderName);
+
+// Files/folders in "SD:/" (scratch file, SHOTS, save folders) are opened by name using SdFat's
+// working directory, which is "SD:/" and is never changed. They do not use 'root' or 'file',
+// so the browser's current folder is left alone and call order doesn't matter.
+static bool openOrCreateDirectory(FatFile& dir, const char* folderName);  // in "SD:/"; dir must be closed
 
 };
 

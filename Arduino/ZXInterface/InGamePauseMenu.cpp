@@ -449,14 +449,13 @@ void InGamePauseMenu::handleSaveSnapshot(Z80Registers* z80Registers,
     // persisted gameName to resolve the real save folder at SD root.
     metaFile.read(&meta, sizeof(meta));
     metaFile.close();
-    SdCardSupport::reopenRoot();  // was duplicated on CREATE path
-    if (meta.version != 1 || !dir.open(&SdCardSupport::getRoot(), meta.gameName, O_READ)) {
+    if (meta.version != 1 || !dir.open(meta.gameName, O_READ)) {   // the game's folder in "SD:/"
       return;
     }
   } else {
     // ---- CREATE MODE ------------------------------------------------------
     // Original .sna was loaded from root; dirName is the real folder name.
-    // Helper reopens root and is idempotent: re-opens if the folder exists,
+    // Idempotent helper (works in "SD:/"): re-opens if the folder exists,
     // creates it otherwise. So subsequent saves reuse the same folder.
     if (!SdCardSupport::openOrCreateDirectory(dir, dirName)) return;
 
