@@ -18,7 +18,8 @@ bool     Menu::buttonHeld = false;
 constexpr uint8_t MENU_TEXT_COLOUR = COL::BRIGHT_BLACK_WHITE;
 constexpr uint8_t MENU_DIR_COLOUR = COL::BRIGHT_BLACK_CYAN;
 static uint8_t rowBaseColourCache[SCREEN_TEXT_ROWS];  // Cache highlight bars
-static const char HEADER_LABELS[2][FOLDER_NAV_DEPTH] PROGMEM = { "[..]", "[/]" };  // in flash
+constexpr uint8_t HEADER_LABEL_SIZE = 5;  // size of "[..]" + 1 for null
+static const char HEADER_LABELS[2][HEADER_LABEL_SIZE] PROGMEM = { "[..]", "[/]" };  // in flash
 
 static inline uint8_t headerRows() {
   return FolderPath::depth() > 1 ? 2 : FolderPath::depth();  // amount
