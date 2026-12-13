@@ -193,27 +193,6 @@ bool checkZ80FileValidity(FatFile* pFile, Z80HeaderInfo* info,
 // Sending RAM to the Spectrum
 // ------------------------------------------------------------------------------------
 
-// Uncompressed data -> Spectrum
-bool sendRawBytes(FatFile* pFile, uint16_t length, uint16_t address) {
-  const uint16_t mark = BufferManager::getMark();
-  uint8_t* buf = BufferManager::allocate(FILE_READ_BUFFER_SIZE);
-
-  while (length) {
-    uint8_t n = (length > FILE_READ_BUFFER_SIZE) ? (uint8_t)FILE_READ_BUFFER_SIZE : (uint8_t)length;
-    const int16_t r = pFile->read(buf, n);
-    if (r <= 0) break;  // read error / unexpected EOF
-    n = (uint8_t)r;
-    TransferPacket header(address, n);
-    Z80Bus::sendBytes8((uint8_t*)&header, sizeof(TransferPacket));
-    Z80Bus::sendBytes8(buf, n);
-    address += n;
-    length -= n;
-  }
-
-  BufferManager::freeToMark(mark);
-  return length == 0;
-}
-
 // Z80 RLE block -> Spectrum. Format: "ED ED [count] [value]" = repeat value, count times.
 // Returns false on a read error or a run that is cut off by the end of the block.
 bool decodeRLE(FatFile* pFile, uint16_t sourceLength, uint16_t address) {
@@ -316,7 +295,7 @@ BlockReadResult readAndWriteBlock(FatFile* pFile, bool is128K, uint8_t pagingVal
     }
   }
 
-  const bool ok = (storedLen == UNCOMPRESSED_FLAG) ? sendRawBytes(pFile, PAGE_SIZE_16K, address)
+  const bool ok = (storedLen == UNCOMPRESSED_FLAG) ? Z80Bus::transferSnaData(pFile, address, PAGE_SIZE_16K, true)
                                                     : decodeRLE(pFile, storedLen, address);
   return ok ? BLOCK_SUCCESS : BLOCK_ERROR;
 }
@@ -336,7 +315,7 @@ bool sendMemory(FatFile* pFile, const Z80HeaderInfo& info) {
   }
 
   return info.isV1Compressed ? decodeRLE(pFile, (uint16_t)info.v1PayloadLength, ZX_SCREEN_ADDRESS_START)
-                             : sendRawBytes(pFile, ZX_SPECTRUM_48K_TOTAL_MEMORY, ZX_SCREEN_ADDRESS_START);
+                             : Z80Bus::transferSnaData(pFile, ZX_SCREEN_ADDRESS_START, ZX_SPECTRUM_48K_TOTAL_MEMORY, true);
 }
 
 // ------------------------------------------------------------------------------------

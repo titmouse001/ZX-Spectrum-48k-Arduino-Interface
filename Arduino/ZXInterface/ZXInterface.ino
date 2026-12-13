@@ -48,8 +48,8 @@
 //last update:
 //Sketch uses 29246 bytes (95%) of program storage space. Maximum is 30720 bytes.
 //Global variables use 1428 bytes (69%) of dynamic memory, leaving 620 bytes for local variables. Maximum is 2048 bytes.
-// menu.h changes:
-//Sketch uses 28600 bytes (93%) of program storage space. Maximum is 30720 bytes.
+//* Shared code around transfering data *
+//Sketch uses 28196 bytes (91%) of program storage space. Maximum is 30720 bytes.
 //Global variables use 1428 bytes (69%) of dynamic memory, leaving 620 bytes for local variables. Maximum is 2048 bytes.
 
 // -mcall-prologues
@@ -180,7 +180,7 @@ void loop() {
 void handleScrFile(FatFile* pFile) {
 //  Utils::clearScreen(0);
   if (pFile->fileSize() == ZX_SCREEN_TOTAL_SIZE) {
-    Z80Bus::transferSnaData(pFile); 
+    Z80Bus::transferSnaData(pFile, ZX_SCREEN_ADDRESS_START, ZX_SCREEN_TOTAL_SIZE);
     Menu::waitForAnyKey();
    // Utils::clearScreen(0);
   }

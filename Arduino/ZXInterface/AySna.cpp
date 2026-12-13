@@ -22,7 +22,6 @@ namespace {
 
 //constexpr uint16_t LOAD_START = 0x4003;
 constexpr uint16_t STUB_ADDR = 0x5B00;
-constexpr uint8_t CHUNK = FILE_READ_BUFFER_SIZE;
 uint16_t activeSongCount = 0;
 uint32_t activeSongNamePos = 0;  // file offset of the NTString song name (0 = none)
 
@@ -97,7 +96,7 @@ bool relAt(FatFile* f, uint32_t pos, uint32_t& target) {
 //
 //  So the check 'if (!t.init) t.init=firstBlock;' is a format translation, NOT a null-check.
 // -----------------------------------------------------------------------------
-bool parseSong(FatFile* f, int16_t requestedSongNumber, Tune& t,
+bool parseSong(FatFile* f, int16_t requestedSongNumber, Tune& tune,
                uint16_t& firstBlock, uint16_t& songCount,
                uint16_t& selectedSongNumber) {
   constexpr uint8_t HDR = 18;  // ZXAYEMUL header size
@@ -132,7 +131,7 @@ bool parseSong(FatFile* f, int16_t requestedSongNumber, Tune& t,
     goto _fail;
 
   // PSongName is optional for our purposes: a bad pointer just means "no title".
-  if (!relAt(f, songTable + 4UL * song, t.name)) t.name = 0;
+  if (!relAt(f, songTable + 4UL * song, tune.name)) tune.name = 0;
 
   // --- TSongData (EMUL only) ---------------------------------------------
   //   +0..3   AChan,BChan,CChan,Noise  — Amiga channel mapping, unused
@@ -143,8 +142,8 @@ bool parseSong(FatFile* f, int16_t requestedSongNumber, Tune& t,
   //   +10..11 PPoints    rel-ptr to TPoints  (SP, INIT, INTERRUPT)
   //   +12..13 PAddresses rel-ptr to block list
   if (!readAt(f, descriptor + 8, h, 6)) goto _fail;
-  t.hi = h[0];
-  t.lo = h[1];
+  tune.hi = h[0];
+  tune.lo = h[1];
 
   // PPoints / PAddresses are signed, relative to *their own* file offsets.
   // Compute each target and reject negatives.
@@ -153,22 +152,22 @@ bool parseSong(FatFile* f, int16_t requestedSongNumber, Tune& t,
   p_pos = (int32_t)(descriptor + 10) + p_off;
   b_pos = (int32_t)(descriptor + 12) + b_off;
   if (p_pos < 0 || b_pos < 0) goto _fail;
-  t.blocks = (uint32_t)b_pos;
+  tune.blocks = (uint32_t)b_pos;
 
   // --- TPoints: Stack / Init / Inter -------------------------------------
   if (!readAt(f, (uint32_t)p_pos, h, 6)) goto _fail;
-  t.sp   = ((uint16_t)h[0] << 8) | h[1];   // SP to load before CALL Init
-  t.init = ((uint16_t)h[2] << 8) | h[3];   // 0 == "use first block address"
-  t.intr = ((uint16_t)h[4] << 8) | h[5];   // 0 == "tune owns interrupts"
+  tune.sp   = ((uint16_t)h[0] << 8) | h[1];   // SP to load before CALL Init
+  tune.init = ((uint16_t)h[2] << 8) | h[3];   // 0 == "use first block address"
+  tune.intr = ((uint16_t)h[4] << 8) | h[5];   // 0 == "tune owns interrupts"
 
   // --- Block list ---------------------------------------------------------
   // t.blocks points at { Address, Length, Offset } triples terminated by a
   // zero Address word.  The first triple tells us the load address of the
   // very first block - that is what "Init == 0" resolves to.
-  if (!be16At(f, t.blocks, firstBlock) || !firstBlock) goto _fail;
+  if (!be16At(f, tune.blocks, firstBlock) || !firstBlock) goto _fail;
 
   // Spec step 'e': Init == 0 -> call the first block's address instead
-  if (!t.init) t.init = firstBlock;
+  if (!tune.init) tune.init = firstBlock;
 
   BufferManager::freeToMark(mark);
   return true;
@@ -201,24 +200,15 @@ void sendTransfer(uint16_t address, uint8_t* data, uint8_t length) {
   Z80Bus::sendBytes8(data, length);
 }
 
-bool streamBlock(FatFile* ay, const Block& b, uint8_t* buf) {
+bool streamBlock(FatFile* ay, const Block& b) {
   uint32_t address = b.address;
-  uint32_t source = b.data;
   uint32_t remaining = b.length;
 
   if (address >= 0x10000UL) return true;
   if (remaining > 0x10000UL - address) remaining = 0x10000UL - address;
-  if (!remaining || !ay->seekSet(source)) return remaining == 0;
+  if (!remaining || !ay->seekSet(b.data)) return remaining == 0;
 
-  while (remaining) {
-    uint8_t n = remaining > CHUNK ? CHUNK : (uint8_t)remaining;
-    if (ay->read(buf, n) != n) return false;
-
-    sendTransfer((uint16_t)address, buf, n);
-    address += n;
-    remaining -= n;
-  }
-  return true;
+  return Z80Bus::transferSnaData(ay, (uint16_t)address, remaining, true);
 }
 
 void patch16(uint8_t* p, uint8_t offset, uint16_t value) {
@@ -258,49 +248,43 @@ void buildHeader(const Tune& t, uint16_t sp, SNAHeader& h) {
 bool streamSongToSpectrum(FatFile* ay, int16_t requestedSongNumber,
                           Z80Registers* regs, uint16_t& songCount,
                           uint16_t& selectedSongNumber, uint32_t& songNamePos) {
-  Tune t;
+  Tune tune;
   uint16_t firstBlock;
-  if (!parseSong(ay, requestedSongNumber, t, firstBlock, songCount,  selectedSongNumber))
+  if (!parseSong(ay, requestedSongNumber, tune, firstBlock, songCount,  selectedSongNumber))
     return false;
 
   Z80Bus::sendFillCommand(ZX_SCREEN_ADDRESS_START, (uint16_t)(0x10000UL), 0);
 
-  const bool im2 = t.intr == 0;
+  const bool im2 = tune.intr == 0;
   const uint16_t stubEnd = STUB_ADDR + (im2 ? sizeof(STUB_IM2) : sizeof(STUB_IM1));
-  uint16_t spBase = t.sp;
+  uint16_t spBase = tune.sp;
   if (spBase < 0x4005 || (spBase >= STUB_ADDR - 1 && spBase <= stubEnd + 16)) {
     spBase = 0xFF00;
   }
   const uint16_t sp = spBase - 2;
-  uint16_t mark = BufferManager::getMark();
-  uint8_t* buf = BufferManager::allocate(CHUNK);
-  uint32_t table = t.blocks;
+  uint32_t table = tune.blocks;
   Block b;
   bool end = false;
   bool any = false;
   while (!end) {
-    if (!nextBlock(ay, table, b, end)) {
-      BufferManager::freeToMark(mark);
-      return false;
-    }
+    if (!nextBlock(ay, table, b, end)) return false;
     if (!end) {
       any = true;
-      if (!streamBlock(ay, b, buf)) {
-        BufferManager::freeToMark(mark);
-        return false;
-      }
+      if (!streamBlock(ay, b)) return false;
     }
   }
-  if (!any) {
-    BufferManager::freeToMark(mark);
-    return false;
-  }
+  if (!any) return false;
 
-  sendPlayer(t, sp, buf);
-  buildHeader(t, sp, regs->header);
+  // Scratch space for the player stub (and the 2 byte return address), taken only now so it
+  // isn't held while streamBlock() uses its own read buffer.
+  static_assert(sizeof(STUB_IM1) >= sizeof(STUB_IM2) && sizeof(STUB_IM1) >= 2, "player buffer size");
+  const uint16_t mark = BufferManager::getMark();
+  uint8_t* buf = BufferManager::allocate(sizeof(STUB_IM1));
+  sendPlayer(tune, sp, buf);
+  buildHeader(tune, sp, regs->header);
   regs->Z80Snapshot = false;  // SNA PC is fetched from [SP] by RestoreGameAndExecute.
   regs->pc_lo = regs->pc_hi = 0;
-  songNamePos = t.name;
+  songNamePos = tune.name;
   BufferManager::freeToMark(mark);
   return true;
 }

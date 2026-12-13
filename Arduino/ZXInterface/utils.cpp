@@ -155,28 +155,14 @@ void Utils::saveMemory(const char* filename, uint16_t address, uint16_t size) {
 
 bool Utils::loadMemory(const char* filename, uint16_t address, uint16_t size) {
   FatFile& file = SdCardSupport::closeFile();
-  FatFile& root = SdCardSupport::reopenRoot();
+  SdCardSupport::reopenRoot();
 
-  if (file.open(filename, O_READ)) {
-    const uint16_t mark = BufferManager::getMark();
-    uint8_t* buf = BufferManager::allocate(FILE_READ_BUFFER_SIZE);
-    uint16_t currentAddress = address;
-    uint16_t totalRemaining = size;
-
-    while (totalRemaining > 0) {
-      uint16_t bytesToRead = (totalRemaining < FILE_READ_BUFFER_SIZE) ? totalRemaining : FILE_READ_BUFFER_SIZE;
-      int16_t bytesRead = file.read(buf, bytesToRead);
-      if (bytesRead <= 0) break;
-      Z80Bus::rleOptimisedTransfer(bytesRead, currentAddress, buf, CMD_Copy);
-      currentAddress += bytesRead;
-      totalRemaining -= bytesRead;
-    }
-    file.close();
-    BufferManager::freeToMark(mark);
-    return (totalRemaining == 0);
+  if (!file.open(filename, O_READ)) {
+    return false;
   }
-
-  return false;
+  const bool ok = Z80Bus::transferSnaData(&file, address, size);
+  file.close();
+  return ok;
 }
 
 // ---------------------
