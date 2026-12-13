@@ -18,7 +18,7 @@ bool     Menu::buttonHeld = false;
 constexpr uint8_t MENU_TEXT_COLOUR = COL::BRIGHT_BLACK_WHITE;
 constexpr uint8_t MENU_DIR_COLOUR = COL::BRIGHT_BLACK_CYAN;
 static uint8_t rowBaseColourCache[SCREEN_TEXT_ROWS];  // Cache highlight bars
-constexpr uint8_t HEADER_LABEL_SIZE = 5;  // size of "[..]" + 1 for null
+constexpr uint8_t HEADER_LABEL_SIZE = 5;   // "[..]" + null
 static const char HEADER_LABELS[2][HEADER_LABEL_SIZE] PROGMEM = { "[..]", "[/]" };  // in flash
 
 static inline uint8_t headerRows() {
@@ -129,8 +129,6 @@ void Menu::drawFileList() {
     FatFile& root = SdCardSupport::getRoot();
     root.seekSet(0UL);
 
-    uint8_t  hi = 0x40;
-    uint8_t  lo = 0x00;
     uint8_t  row = 0;
     uint16_t mark = BufferManager::getMark();
     char* textBuffer = (char*)BufferManager::allocate(ZX_FILENAME_MAX_DISPLAY_LEN + 1);
@@ -140,8 +138,6 @@ void Menu::drawFileList() {
     const uint16_t commandAddr = cmd_addr(CMD_Copy32x7WithFixedStride);
     workingArea[0] = (uint8_t)(commandAddr >> 8);
     workingArea[1] = (uint8_t)(commandAddr);
-    workingArea[2] = hi;
-    workingArea[3] = lo;
 
      uint16_t actualFilesToSkip=0;
     // Parent-directory rows "[..]" and "[/]" (first page only)
@@ -149,15 +145,8 @@ void Menu::drawFileList() {
     if (startFileIndex == 0) {
         for (uint8_t i = 0; i < headers; ++i) {
             rowBaseColourCache[row] = COL::BRIGHT_BLACK_GREEN;
-            memcpy_P(textBuffer, HEADER_LABELS[i], sizeof(HEADER_LABELS[0]));
-            Draw::textLine(textBuffer, workingArea);
-
-            lo += 0x20;
-            if (lo == 0) {
-                hi += 8;
-            }
-            workingArea[2] = hi;
-            workingArea[3] = lo;
+            memcpy_P(textBuffer, HEADER_LABELS[i], HEADER_LABEL_SIZE);
+            Draw::textLine(textBuffer, workingArea, row);
             ++row;
         }
     } else {
@@ -180,11 +169,7 @@ void Menu::drawFileList() {
                     textBuffer[len] = '\0';
                 }
 
-                Draw::textLine(textBuffer, workingArea);
-                lo += 0x20;
-                if (lo == 0) hi += 8;   // Third boundary check (speccy screen)
-                workingArea[2] = hi;
-                workingArea[3] = lo;
+                Draw::textLine(textBuffer, workingArea, row);
                 ++row;
             }
         }
@@ -197,9 +182,7 @@ void Menu::drawFileList() {
         memset(&rowBaseColourCache[row], MENU_TEXT_COLOUR, remaining);
         
         do {
-            Draw::textLine(((uint16_t)hi << 8) | lo, NULL);
-            lo += 0x20;
-            if (lo == 0) hi += 8;
+            Draw::textLineAtRow(row, NULL);
         } while (++row < SCREEN_TEXT_ROWS);
 
         // need a fillwithStride

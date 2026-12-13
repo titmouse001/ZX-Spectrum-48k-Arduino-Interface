@@ -47,7 +47,13 @@ constexpr uint16_t screen_width_offset = ZX_SCREEN_WIDTH_BYTES - (7 * PIX_INC);
  * than 42 characters (font width is 6 pixels, screen width 256 pixels -> max 42 chars)
  */
 //__attribute__((optimize("-Ofast"))) 
-void Draw::textLine(uint16_t destAddr, const char *message) {
+static uint16_t textRowAddress(uint8_t row) {
+    constexpr uint8_t SCREEN_START_HI = ZX_SCREEN_ADDRESS_START >> 8;   // 0x40
+    return ((uint16_t)(SCREEN_START_HI | (row & 0x18)) << 8) | (uint8_t)(row << 5);
+}
+
+void Draw::textLineAtRow(uint8_t row, const char *message) {
+    const uint16_t destAddr = textRowAddress(row);
 
     // stays for now - using it as a clear on null (need a new z80 clear/fill with stride)
 
@@ -61,7 +67,10 @@ void Draw::textLine(uint16_t destAddr, const char *message) {
 }
 
 //__attribute__((optimize("-Ofast"))) 
-void Draw::textLine(const char *message, uint8_t *workingData) {
+void Draw::textLine(const char *message, uint8_t *workingData, uint8_t row) {
+    const uint16_t destAddr = textRowAddress(row);
+    workingData[2] = (uint8_t)(destAddr >> 8);
+    workingData[3] = (uint8_t)destAddr;
     RenderFont::prepareTextGraphics(&workingData[4], message);
     Z80Bus::sendBytes(workingData, 4 + (SmallFont::FNT_BUFFER_SIZE * 7));  // 32x7 data + header
 }

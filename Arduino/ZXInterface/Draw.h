@@ -13,17 +13,11 @@ namespace Draw {
     inline void text(uint8_t xpos, uint8_t ypos, const char *message) {
         textCore(xpos, ypos, message, false);
     }
-   // void textLineOLD(uint8_t ypos, const char *message);
-    void textLine(uint16_t addr, const char *message);
-    void textLine(const char *message,  uint8_t *workingData);
-
+   
+    void textLineAtRow(uint8_t row, const char *message);
+    void textLine(const char *message,  uint8_t *workingData, uint8_t row);
     void drawTextInternal(uint8_t xpos, uint8_t ypos, uint8_t charCount, uint8_t *outputLine);
 }
 
-
-
-// Draw - it's nothing more than a util class... but was hoping namespace would save a few bytes!!!!
-// as a class : sketch uses 29432 bytes (95%)
-// as namespace : Sketch uses 29432 bytes (95%) 
 
 #endif

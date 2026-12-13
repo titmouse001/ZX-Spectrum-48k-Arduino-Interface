@@ -225,11 +225,6 @@ void Utils::viewSpeccyMemory() {
   // ------------------------------------------------------
 
   while (true) {
-    uint8_t hi = 0x40;
-    uint8_t lo = 0x00;
-
-    workingArea[2] = hi;
-    workingArea[3] = lo;
     uint16_t tempBaseAddr = currentBaseAddr;
     for (uint16_t i = 0; i < ZX_SCREEN_HEIGHT_BYTES; i++) {
       uint8_t pos = 0;
@@ -255,11 +250,7 @@ void Utils::viewSpeccyMemory() {
         // ASCII on the far right, "." for unknown
         lineBuffer[6 + (3 * HEX_TO_SHOW_PER_LINE) + k] = (b >= 32 && b <= 126) ? b : '.';
       }
-      Draw::textLine(lineBuffer, workingArea);
-      lo += 0x20;  // overflows back to 0x00
-      if (lo == 0)  hi += 8;  // wrapped past 0xE0 -> next 2 KB block (0x4000->0x4800->0x5000)
-      workingArea[2] = hi;
-      workingArea[3] = lo;
+      Draw::textLine(lineBuffer, workingArea, i);   // i = text row 0..23
       tempBaseAddr += HEX_TO_SHOW_PER_LINE;
     }
 

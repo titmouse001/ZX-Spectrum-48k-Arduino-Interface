@@ -303,8 +303,6 @@ void handleTxtFile(FatFile* pFile) {
     Utils::clearScreen(COL::BLACK_WHITE);
     pFile->seekSet(pageStartPos);
 
-    uint8_t hi = 0x40;
-    uint8_t lo = 0x00;
     for (uint8_t i = 0; i < maxLines; i++) {
       uint8_t len = 0;
       if (pFile->available()) {
@@ -316,12 +314,7 @@ void handleTxtFile(FatFile* pFile) {
       }
       buf[len] = 0;
 
-      Draw::textLine(((uint16_t)hi << 8) | lo, buf);
-
-      //  ZX Spectrum bitmap - Three 2KB blocks (64 scanlines each)
-      lo += 0x20;  // overflows back to 0x00
-      if (lo == 0)
-        hi += 8;  // wrapped past 0xE0 -> next 2 KB block (0x4000->0x4800->0x5000)
+      Draw::textLineAtRow(i, buf);
     }
 
     uint32_t nextPos = pFile->curPosition();
