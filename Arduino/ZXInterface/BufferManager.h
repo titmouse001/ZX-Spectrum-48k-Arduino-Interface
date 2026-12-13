@@ -3,13 +3,12 @@
 
 #include <stdint.h>
 
-constexpr uint16_t POOL_SIZE = (512);  
+// Seeing alloc take max of 495 so 512 is cool
+constexpr uint16_t POOL_SIZE = (512);   
   
 namespace BufferManager {
   extern uint8_t pool[POOL_SIZE];
   extern uint16_t poolOffset;
-
-//#define  _DEBUG_POOL_SIZE_ENABLED_ 1
 
 #ifdef _DEBUG_POOL_SIZE_ENABLED_
   extern uint16_t poolOffsetLastMax;  // BEBUG ONLY

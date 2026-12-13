@@ -43,12 +43,13 @@ FatFile* Menu::handleMenu() {
   while (true) {
 
 #ifdef _DEBUG_POOL_SIZE_ENABLED_
-    //Utils::clearScreen(MENU_TEXT_COLOUR);
+    Draw::text(0, 0, "_______");
+    Draw::text(0, 8, "_______");
     char _c[8];
     itoa(BufferManager::poolOffsetLastMax, _c, 10);
     Draw::text(0, 0, _c);
     itoa(BufferManager::poolOffset, _c, 10);
-    Draw::text(0, 16, _c);
+    Draw::text(0, 8, _c);
 #endif
 
     uint16_t lastIndex = currentFileIndex;
