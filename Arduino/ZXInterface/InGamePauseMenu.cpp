@@ -32,7 +32,7 @@ static const char SAVING_MSG[] PROGMEM = "SAVING";
 
 static uint8_t slowMoLevel = 0;  // 0=Off, 1=Low , 2=Med , 3=High 
 
-void InGamePauseMenu::InGameMenuLoop_Blocking(uint8_t borderColour) {
+void InGamePauseMenu::InGameMenuLoop_Blocking(uint8_t borderColour, const char* gameName) {
 
   constexpr uint8_t INPUT_UP_MASK = 0b00001000;
   Utils::readJoystick();  // flush junk (Z80 rd/wr port 0x1f shared)
@@ -74,7 +74,7 @@ void InGamePauseMenu::InGameMenuLoop_Blocking(uint8_t borderColour) {
     
     if (buttonData & INPUT_SELECT) {
       digitalWriteFast(Pin::Z80_BUSREQ, HIGH); 
-      if (process(borderColour)) {
+      if (process(borderColour, gameName)) {
         break;  // back to game loader menu
       }
     }
@@ -142,7 +142,7 @@ static const uint8_t slowMoIdx[4] = {0, 4, 8, 12};
 // poll input (IN) when the stack is stable. Firing the NMI then will probably
 // not kill the running game.
 
-bool InGamePauseMenu::process(uint8_t borderColour) {
+bool InGamePauseMenu::process(uint8_t borderColour, const char* gameName) {
   uint8_t selectedIndex = 0;
 
   // Double Duty : Temporary Grab 'ShiftRegClockPin' as INPUT to monitor Z80's combined /M1 AND /IORQ lines.
@@ -189,16 +189,6 @@ bool InGamePauseMenu::process(uint8_t borderColour) {
    // borderColour: using original snapshot loaded value as we can't extract this at game time!
   z80Registers->header.borderCol = borderColour; 
 
-  //  Get filename before we destroy the shared working FatFile
-  static char cacheDirName[ZX_FILENAME_MAX_DISPLAY_LEN + 1] = {0};  // todo alloc!
-  if (cacheDirName[0] == '\0') {
-      SdCardSupport::getFile().getDisplayName7(cacheDirName, ZX_FILENAME_MAX_DISPLAY_LEN);
-      char* ext = strrchr(cacheDirName, '.');
-      if (ext != nullptr) {
-          *ext = '\0';
-      }
-  }
-
    // Save screen to scratch file
   Utils::saveMemory(SCRATCH_FILE, ZX_SCREEN_ADDRESS_START, ZX_SCREEN_BITMAP_SIZE + ZX_SCREEN_ATTR_SIZE);
   Menu::waitForRelease();  // just incase button is still held after entering pause menu
@@ -237,7 +227,7 @@ bool InGamePauseMenu::process(uint8_t borderColour) {
     Menu::waitForRelease();
     switch (result) {
       case SAVE_SNA:
-        handleSaveSnapshot(z80Registers, cacheDirName);
+        handleSaveSnapshot(z80Registers, gameName);
         break;
       case POKE:
         handlePokeMenu();
@@ -261,8 +251,6 @@ bool InGamePauseMenu::process(uint8_t borderColour) {
         //Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START, ZX_SCREEN_ATTR_SIZE, COL::BLACK_BLACK);
         Utils::clearScreen(COL::BLACK_BLACK);
         BufferManager::freeToMark(z80Registers->AllocMark);
-        // reseting cache - to trigger new collection
-        cacheDirName[0] = '\0'; 
         return true;  // Exit game back to launcher
     }
   } while ( result != RESUME && result != EXIT);

@@ -95,7 +95,7 @@ void abortLoad(FatFile* pFile, const uint8_t* damagedScreenBytes, uint16_t alloc
   showLoadError(pFile, reason);
 }
 
-void launch(Z80Registers* regs, const uint8_t* damagedScreenBytes, uint16_t allocMark) {
+void launch(FatFile* pFile, Z80Registers* regs, const uint8_t* damagedScreenBytes, uint16_t allocMark) {
   Menu::waitForRelease();
 
   uint8_t borderColour = regs->header.borderCol;
@@ -103,7 +103,16 @@ void launch(Z80Registers* regs, const uint8_t* damagedScreenBytes, uint16_t allo
   restoreCorruptedScreenBytes(damagedScreenBytes);
   BufferManager::freeToMark(allocMark);
 
-  InGamePauseMenu::InGameMenuLoop_Blocking(borderColour);
+  char* gameName = (char*)BufferManager::allocate(ZX_FILENAME_MAX_DISPLAY_LEN + 1);
+  gameName[0] = '\0';
+  pFile->getDisplayName7(gameName, ZX_FILENAME_MAX_DISPLAY_LEN);
+  char* ext = strrchr(gameName, '.');
+  if (ext != nullptr) {
+    *ext = '\0';
+  }
+
+  InGamePauseMenu::InGameMenuLoop_Blocking(borderColour, gameName);
+  BufferManager::freeToMark(allocMark);  // releases gameName
   Z80Bus::setSnaRom();
   // Return the launcher to its default bank after exiting a game. Keep paging
   // enabled so another 128K SNA can be loaded without a hardware reset.

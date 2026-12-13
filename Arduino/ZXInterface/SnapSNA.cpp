@@ -150,7 +150,7 @@ void load(FatFile* pFile) {
     return;
   }
 
-  Snapshot::launch(regs, damagedScreenBytes, mark);
+  Snapshot::launch(pFile, regs, damagedScreenBytes, mark);
 }
 
 }  // namespace SnapSNA

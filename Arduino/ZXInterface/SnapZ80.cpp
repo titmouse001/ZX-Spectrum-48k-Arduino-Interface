@@ -402,7 +402,7 @@ void load(FatFile* pFile) {
   }
 
   convertHeaderToSna(info, regs);
-  Snapshot::launch(regs, damagedScreenBytes, mark);
+  Snapshot::launch(pFile, regs, damagedScreenBytes, mark);
 }
 
 }  // namespace SnapZ80

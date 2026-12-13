@@ -7,9 +7,9 @@ struct Z80Registers;
 
 namespace InGamePauseMenu {
 
-    void InGameMenuLoop_Blocking(uint8_t borderColour);
+    void InGameMenuLoop_Blocking(uint8_t borderColour, const char* gameName);
     uint8_t getSelectedMenuOption_Blocking(uint8_t& selectedIndex);
-    bool process(uint8_t borderColour);
+    bool process(uint8_t borderColour, const char* gameName);
     int16_t readNumericInput_Blocking(uint8_t maxDigits, int xPos, int yPos, const char* name,  uint16_t min, uint16_t max) ;
 
     void handlePokeMenu();

@@ -51,6 +51,9 @@
 //* Shared code around transfering data *
 //Sketch uses 28196 bytes (91%) of program storage space. Maximum is 30720 bytes.
 //Global variables use 1428 bytes (69%) of dynamic memory, leaving 620 bytes for local variables. Maximum is 2048 bytes.
+// * change to working filename *
+//Sketch uses 28244 bytes (91%) of program storage space. Maximum is 30720 bytes.
+//Global variables use 1384 bytes (67%) of dynamic memory, leaving 664 bytes for local variables. Maximum is 2048 bytes.
 
 // -mcall-prologues
 #include <Arduino.h>
@@ -271,7 +274,7 @@ void handleAyStream(FatFile* pFile, int16_t songNumber) {
     showAyNowPlaying(pFile);
     // Nothing was preserved - undo the launchers mess made to the first 3 screen bytes.
     uint8_t blankScreenBytes[Snapshot::TEMP_STACK_SIZE] = {0, 0, 0}; 
-    Snapshot::launch(regs, blankScreenBytes, mark);
+    Snapshot::launch(pFile, regs, blankScreenBytes, mark);
   } else {
     BufferManager::freeToMark(mark);
     Z80Bus::setStackCommand(0xFFFF);

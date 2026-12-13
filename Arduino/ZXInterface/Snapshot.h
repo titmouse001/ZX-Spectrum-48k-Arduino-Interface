@@ -24,7 +24,7 @@ void abortLoad(FatFile* pFile, const uint8_t* damagedScreenBytes, uint16_t alloc
                const __FlashStringHelper* reason = nullptr);
 
 // Start game
-void launch(Z80Registers* regs, const uint8_t* damagedScreenBytes, uint16_t allocMark);
+void launch(FatFile* pFile, Z80Registers* regs, const uint8_t* damagedScreenBytes, uint16_t allocMark);
 
 }  // namespace Snapshot
 
