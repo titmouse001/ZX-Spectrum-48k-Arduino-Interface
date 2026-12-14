@@ -207,17 +207,6 @@ bool InGamePauseMenu::process(uint8_t borderColour, const char* gameName) {
 
     // Draw visually clean SlowMo words instead of numbers
     Draw::text_P(PAUSE_XPOS, getY(MEM_SLOWMO), F("SlowMo"));
-
-    // Sketch uses 28560 bytes (92%) 
-//    switch(slowMoLevel) {
-//      case 1:  Draw::text_P(PAUSE_XPOS+52, getY(MEM_SLOWMO), F("Low")); break;
-//      case 2:  Draw::text_P(PAUSE_XPOS+52, getY(MEM_SLOWMO), F("Med")); break;
-//      case 3:  Draw::text_P(PAUSE_XPOS+52, getY(MEM_SLOWMO), F("High")); break;
-//      default: Draw::text_P(PAUSE_XPOS+52, getY(MEM_SLOWMO), F("Off")); break;
-//    }
-
-   // Sketch uses 28500 bytes (92%) of program storage space. 
-  //  const char* p = (const char*)pgm_read_ptr(&slowMoText[slowMoIdx[slowMoLevel]]);
     Draw::text_P(PAUSE_XPOS+52, getY(MEM_SLOWMO), FPSTR(&slowMoText[slowMoIdx[slowMoLevel]]) );
     Draw::text_P(PAUSE_XPOS, getY(EXIT), F("Exit"));
 

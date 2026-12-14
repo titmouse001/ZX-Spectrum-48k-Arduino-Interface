@@ -56,45 +56,49 @@ void Utils::setupJoystick() {
   pinModeFast(Pin::ShiftRegClockPin, OUTPUT);
 }
 
+// before refactor
+//Sketch uses 28056 bytes (91%) of program storage space. Maximum is 30720 bytes.
+//Global variables use 1384 bytes (67%) of dynamic memory, leaving 664 bytes for local variables. Maximum is 2048 bytes.
+// using table:
+//Sketch uses 27918 bytes (90%) of program storage space. Maximum is 30720 bytes.
+//Global variables use 1384 bytes (67%) of dynamic memory, leaving 664 bytes for local variables. Maximum is 2048 bytes.
+
+// Internal working order to match the Z80 side (SnaLauncher.asm not the actual 48K SNA Header)
+#define SNA_OFS(field) offsetof(SNAHeader, field)
+// Sent by '.IngameHook_SaveState' / '.SendRegs' (reg R is not sent, see below):
+static const uint8_t STORE_ORDER[] PROGMEM = {
+  SNA_OFS(a), SNA_OFS(b), SNA_OFS(c), SNA_OFS(d), SNA_OFS(e), SNA_OFS(h), SNA_OFS(l),
+  SNA_OFS(sp_hi), SNA_OFS(sp_lo), SNA_OFS(i), SNA_OFS(iff2), SNA_OFS(f),
+  SNA_OFS(ixh), SNA_OFS(ixl), SNA_OFS(iyh), SNA_OFS(iyl),
+  SNA_OFS(a_prime), SNA_OFS(b_prime), SNA_OFS(c_prime), SNA_OFS(f_prime),
+  SNA_OFS(d_prime), SNA_OFS(e_prime), SNA_OFS(h_prime), SNA_OFS(l_prime)
+};
+// Expected by '.restoreInGameState' (reg R is skipped: it is hard coded as 127 in storeZ80States):
+static const uint8_t RESTORE_ORDER[] PROGMEM = {
+  SNA_OFS(sp_hi), SNA_OFS(sp_lo), SNA_OFS(b), SNA_OFS(c), SNA_OFS(h), SNA_OFS(l), SNA_OFS(i),
+  SNA_OFS(ixh), SNA_OFS(ixl), SNA_OFS(iyh), SNA_OFS(iyl),
+  SNA_OFS(b_prime), SNA_OFS(c_prime), SNA_OFS(f_prime), SNA_OFS(d_prime),
+  SNA_OFS(e_prime), SNA_OFS(h_prime), SNA_OFS(l_prime), SNA_OFS(a_prime),
+  SNA_OFS(iff2), SNA_OFS(f), SNA_OFS(d), SNA_OFS(e), SNA_OFS(a)
+};
+
 // Internal storage for storing Z80 states (not part of the SNA header format).
 Z80Registers* Utils::storeZ80States() {
   uint16_t mark = BufferManager::getMark();
   Z80Registers* regs = (Z80Registers*)BufferManager::allocate(sizeof(Z80Registers));
 
-  SNAHeader* sna = &regs->header;
-
-  sna->a = Z80Bus::get_IO_Byte();
-  sna->b = Z80Bus::get_IO_Byte();
-  sna->c = Z80Bus::get_IO_Byte();
-  sna->d = Z80Bus::get_IO_Byte();
-  sna->e = Z80Bus::get_IO_Byte();
-  sna->h = Z80Bus::get_IO_Byte();
-  sna->l = Z80Bus::get_IO_Byte();
-  sna->sp_hi = Z80Bus::get_IO_Byte();
-  sna->sp_lo = Z80Bus::get_IO_Byte();
-  sna->i = Z80Bus::get_IO_Byte();
-  sna->iff2 = Z80Bus::get_IO_Byte();
-  sna->f = Z80Bus::get_IO_Byte();
-  sna->ixh = Z80Bus::get_IO_Byte();
-  sna->ixl = Z80Bus::get_IO_Byte();
-  sna->iyh = Z80Bus::get_IO_Byte();
-  sna->iyl = Z80Bus::get_IO_Byte();
-  sna->a_prime = Z80Bus::get_IO_Byte(); 
-  sna->b_prime = Z80Bus::get_IO_Byte();
-  sna->c_prime = Z80Bus::get_IO_Byte();
-  sna->f_prime = Z80Bus::get_IO_Byte();
-  sna->d_prime = Z80Bus::get_IO_Byte();
-  sna->e_prime = Z80Bus::get_IO_Byte();
-  sna->h_prime = Z80Bus::get_IO_Byte();
-  sna->l_prime = Z80Bus::get_IO_Byte();
-  sna->r = 127; // memory refresh register - from mid point
+  SNAHeader* sna = &regs->header;   // uses Z80 side order 
+  uint8_t* snaBytes = (uint8_t*)sna; 
+  for (uint8_t i = 0; i < sizeof(STORE_ORDER); i++) {
+    snaBytes[pgm_read_byte(&STORE_ORDER[i])] = Z80Bus::get_IO_Byte();
+  }
+  sna->r = 127; // memory refresh register - just picking a number as sould not matter
   sna->borderCol = COL::RED;  // red to stand out if this failes as will be overwritten later
   // 0x3f is the Speccys default ROM's startup
   // Anything other then 99% chance the games uses IM2 (i.e. it's something like i==0xfe)
   sna->im = (sna->i == 0x3f) ? 1 : 2;
 
   regs->AllocMark = mark;
-
   return regs;
 }
 
@@ -108,31 +112,10 @@ void Utils::restoreZ80States(Z80Registers* regs) {
   uint8_t addr0x04AA[] = { 0x04, 0xAA };  // jump to address
   Z80Bus::sendBytes8(addr0x04AA, sizeof(addr0x04AA));
 
-  Z80Bus::sendByte(&sna->sp_hi);
-  Z80Bus::sendByte(&sna->sp_lo);
-  Z80Bus::sendByte(&sna->b);
-  Z80Bus::sendByte(&sna->c);
-  Z80Bus::sendByte(&sna->h);
-  Z80Bus::sendByte(&sna->l);
-  Z80Bus::sendByte(&sna->i);
-  Z80Bus::sendByte(&sna->ixh);
-  Z80Bus::sendByte(&sna->ixl);
-  Z80Bus::sendByte(&sna->iyh);
-  Z80Bus::sendByte(&sna->iyl);
-  Z80Bus::sendByte(&sna->b_prime);
-  Z80Bus::sendByte(&sna->c_prime);
-  Z80Bus::sendByte(&sna->f_prime);
-  Z80Bus::sendByte(&sna->d_prime);
-  Z80Bus::sendByte(&sna->e_prime);
-  Z80Bus::sendByte(&sna->h_prime);
-  Z80Bus::sendByte(&sna->l_prime);
-  Z80Bus::sendByte(&sna->a_prime);
-  Z80Bus::sendByte(&sna->iff2);
-  //z80's .restoreInGameState: skips reg-R (hard coded as 127 in store above)
-  Z80Bus::sendByte(&sna->f);  
-  Z80Bus::sendByte(&sna->d);
-  Z80Bus::sendByte(&sna->e);
-  Z80Bus::sendByte(&sna->a);
+  uint8_t* snaBytes = (uint8_t*)sna;
+  for (uint8_t i = 0; i < sizeof(RESTORE_ORDER); i++) {
+    Z80Bus::sendByte(&snaBytes[pgm_read_byte(&RESTORE_ORDER[i])]);
+  }
 
   BufferManager::freeToMark(regs->AllocMark);
 }
