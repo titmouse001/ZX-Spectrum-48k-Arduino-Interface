@@ -18,7 +18,7 @@ bool     Menu::buttonHeld = false;
 constexpr uint8_t MENU_TEXT_COLOUR = COL::BRIGHT_BLACK_WHITE;
 constexpr uint8_t MENU_DIR_COLOUR = COL::BRIGHT_BLACK_CYAN;
 static uint8_t rowBaseColourCache[SCREEN_TEXT_ROWS];  // Cache highlight bars
-constexpr uint8_t HEADER_LABEL_SIZE = 5;   // "[..]" + null
+constexpr uint8_t HEADER_LABEL_SIZE = 5;   // "[..]" + NUL
 static const char HEADER_LABELS[2][HEADER_LABEL_SIZE] PROGMEM = { "[..]", "[/]" };  // in flash
 
 static inline uint8_t headerRows() {
@@ -57,12 +57,7 @@ FatFile* Menu::handleMenu() {
 
     if (!SdCardSupport::isInserted()) {
       Utils::waitForSDCard_Blocking(true);
-      FolderPath::resetToRoot();
-      buttonHeld       = false;
-      buttonDelay      = MAX_REPEAT_KEY_DELAY;
-      SdCardSupport::syncRootToDepth(); 
-      Utils::clearScreen(MENU_TEXT_COLOUR);
-      totalFiles = scanFolder(true);           // re-count
+      totalFiles = rebuildFromRoot();          // new card: start again from the top-level folder
       action     = ACTION_REFRESH_LIST;
     }
 
@@ -86,6 +81,13 @@ FatFile* Menu::handleMenu() {
         // Regular File or Folder selection
         const uint16_t selectedIndex = currentFileIndex - headers;
         FatFile* file = SdCardSupport::openFileByIndex(selectedIndex);
+        if (file == nullptr) {
+          totalFiles = rebuildFromRoot();  // Stale listing as card has changed!
+          drawFileList();
+          drawHighlightBar();
+          Menu::waitForRelease();
+          continue;
+        }
         if (file->isDir()) {
           // Check if we are allowed to go deeper
           if (FolderPath::canEnter()) { 
@@ -300,6 +302,15 @@ Menu::MenuAction_t Menu::getMenuAction(uint16_t totalFiles) {
   return ACTION_NONE;
 }
  
+uint16_t Menu::rebuildFromRoot() {
+  FolderPath::resetToRoot();
+  buttonHeld  = false;
+  buttonDelay = MAX_REPEAT_KEY_DELAY;
+  SdCardSupport::syncRootToDepth();
+  Utils::clearScreen(MENU_TEXT_COLOUR);
+  return scanFolder(true);
+}
+
 uint16_t Menu::scanFolder(bool reset) {
   if (reset) {
     currentFileIndex = 0;
@@ -309,6 +320,7 @@ uint16_t Menu::scanFolder(bool reset) {
   boolean clear=true;
   while ((totalFiles = SdCardSupport::countSnapshotFiles()) == 0) {
     if (SdCardSupport::isInserted()) {
+      if (FolderPath::inSubFolder()) break;   // empty sub - show "[..]" to get out!
       if (clear) {
         Utils::clearScreen(MENU_TEXT_COLOUR);
         clear = false;

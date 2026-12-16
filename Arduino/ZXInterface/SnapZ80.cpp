@@ -335,8 +335,8 @@ void convertHeaderToSna(const Z80HeaderInfo& info, Z80Registers* regs) {
   s->c = z->c;  s->b = z->b;
   s->iyl = z->iyl;  s->iyh = z->iyh;
   s->ixl = z->ixl;  s->ixh = z->ixh;
-  s->iff2 = z->iff1;                                         // active interrupt flip-flop
-  s->r = (z->r & 0x7F) | ((z->flags1 & 0x01) << 7);          // 7-bit R + bit 7 from flags1
+  s->iff2 = z->iff1 ? 0x04 : 0x00;                   // active flip-flop: .z80 is 0=DI/else EI, SNA wants bit 2
+  s->r = (z->r & 0x7F) | ((z->flags1 & 0x01) << 7);  // 7-bit R + bit 7 from flags1
   s->f = z->f;  s->a = z->a;
   s->sp_lo = z->sp_lo;  s->sp_hi = z->sp_hi;
   s->im = z->flags2 & 0x03;

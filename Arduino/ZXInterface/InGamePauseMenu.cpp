@@ -451,14 +451,13 @@ void InGamePauseMenu::handleSaveSnapshot(Z80Registers* z80Registers,
 
   char saveName[13] = "Snap0000.SNA";
   if (SdCardSupport::findFreeFilename(dir, saveName)) {
-    //    Utils::dumpMemoryAsSnapshot(z80Registers, saveName, dir);
-
     FatFile& file = SdCardSupport::closeFile();
     if (!file.open(&dir, saveName, O_WRONLY | O_CREAT | O_TRUNC)) {
       return;
     }
-    // SNA header
+
     file.write(z80Registers, sizeof(SNAHeader));
+
     // 1st Screen third
     constexpr uint16_t SECTION_SIZE = (ZX_SCREEN_WIDTH_BYTES * 64);
     Utils::streamZ80ToFile(file, ZX_SCREEN_ADDRESS_START, SECTION_SIZE);
@@ -470,83 +469,6 @@ void InGamePauseMenu::handleSaveSnapshot(Z80Registers* z80Registers,
 
     Utils::streamZ80ToFile(file, ZX_SCREEN_ADDRESS_START + SECTION_SIZE, ZX_SPECTRUM_48K_TOTAL_MEMORY - SECTION_SIZE);
 
-    // Utils::streamZ80ToFile(file, ZX_SCREEN_ADDRESS_START + SECTION_SIZE,
-    //                         ZX_SCREEN_TOTAL_SIZE - SECTION_SIZE);
-
-    // Utils::streamZ80ToFile(file, ZX_SCREEN_ADDRESS_START + ZX_SCREEN_TOTAL_SIZE,
-    //                        ZX_SPECTRUM_48K_TOTAL_MEMORY - ZX_SCREEN_TOTAL_SIZE);
-
     file.close();
-    // Utils::clearTopBar();
-    // Draw::text(0, 0, saveName);
-    // Draw::text_P(256 - 32, 0, FPSTR(SAVED_MSG));
-    // Utils::delay16(2000);
   }
 }
-
-// void InGamePauseMenu::handleSaveSnapshot(Z80Registers* z80Registers, const char* dirName) {
- 
-//   while (!Utils::loadMemory(SCRATCH_FILE, ZX_SCREEN_ADDRESS_START, ZX_SCREEN_BITMAP_SIZE + ZX_SCREEN_ATTR_SIZE)) {
-//     Utils::waitForSDCard_Blocking(true); 
-//   }
-
-//   FatFile dir, metaFile;
-//   GameMeta meta;
-//   bool hasMeta = false;
-
-//   SdCardSupport::syncRootToDepth(); // move root to the current browser folder
-
-//   // Look for and read GAMEINFO.DAT in the currently navigated folder
-//   if (metaFile.open(&SdCardSupport::getRoot(), GAMEINFO_DAT, O_READ)) {
-//     hasMeta = true; 
-//     metaFile.read(&meta, sizeof(meta));
-//     metaFile.close();
-//   }
-
-//   // All save folders get created at root level using the games name
-//   SdCardSupport::reopenRoot();  // root = SD:/
-
-//   // GAMEINFO.DAT is just a tiny binary blob saying where that game's snapshot belongs.
-//   // e.g. SD:/<gamesName>/GAMEINFO.DAT
-//   //      SD:/<gamesName>/snap0001.sna
-
-//   if (hasMeta) {
-//     // STRICT MODE: We have a known game's save folder location - attempt to open it
-//     if (!dir.open(&SdCardSupport::getRoot(), meta.gameName, O_READ)) {
-//       return;  // Abort
-//     }
-//   } else {
-//     // CREATE MODE: No folder or .dat file exists yet - create folder
-//     if (!SdCardSupport::openOrCreateDirectory(dir, dirName)) {
-//       return;  // Abort
-//     }
-
-//     // Folder must exist now, tag it - Write metadata
-//     if (metaFile.open(&dir, GAMEINFO_DAT, O_RDWR | O_CREAT)) {   // O_TRUNC
-//       //     meta.head_id = HEAD_ID;
-//       meta.version = 1;
-//       strncpy(meta.gameName, dirName, sizeof(meta.gameName));
-//       metaFile.write(&meta, sizeof(meta));
-
-//       // hide dat file
-//       int currentAttribs = metaFile.attrib();
-//       if (currentAttribs != -1) {
-//         metaFile.attrib(currentAttribs | FS_ATTRIB_HIDDEN);
-//       }
-
-//       metaFile.close();
-//     }
-//   }
-
-//   // Find a free slot inside our opened directory and dump the snapshot
-//   static char saveName[13] = "Snap0000.SNA";
-//   if (SdCardSupport::findFreeFilename(dir, saveName)) {
-//     Utils::dumpMemoryAsSnapshot(z80Registers, saveName, dir);
-//     Utils::clearTopBar();
-//     Draw::text(0, 0, saveName);
-//     Draw::text_P(256-32, 0, FPSTR(SAVED_MSG));
-//     Utils::delay16(2000);
-//   }
-  
-//   dir.close();
-// }

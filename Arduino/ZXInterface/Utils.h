@@ -24,11 +24,11 @@ struct __attribute__ ((packed)) SNAHeader {
     uint8_t c, b;
     uint8_t iyl, iyh;
     uint8_t ixl, ixh;
-    uint8_t iff2;
+    uint8_t iff2;        // [Only bit 2 is defined: 1 for EI, 0 for DI]
     uint8_t r;
     uint8_t f, a;
     uint8_t sp_lo, sp_hi;
-    uint8_t im;
+    uint8_t im;         //  Interrupt mode: 0, 1 or 2
     uint8_t borderCol;
 };
 

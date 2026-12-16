@@ -41,6 +41,7 @@ private:
 
   static void drawFileList(); //bool updateText);
   static uint16_t scanFolder(bool reset = false);
+  static uint16_t rebuildFromRoot();
   static MenuAction_t getMenuAction(uint16_t totalFiles);
   static void drawHighlightBar();
   static void  goPage(bool forward, uint8_t row, uint16_t total);

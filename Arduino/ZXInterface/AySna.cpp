@@ -253,7 +253,7 @@ bool streamSongToSpectrum(FatFile* ay, int16_t requestedSongNumber,
   if (!parseSong(ay, requestedSongNumber, tune, firstBlock, songCount,  selectedSongNumber))
     return false;
 
-  Z80Bus::sendFillCommand(ZX_SCREEN_ADDRESS_START, (uint16_t)(0x10000UL), 0);
+  Z80Bus::sendFillCommand(ZX_SCREEN_ADDRESS_START, ZX_SPECTRUM_48K_TOTAL_MEMORY, 0);
 
   const bool im2 = tune.intr == 0;
   const uint16_t stubEnd = STUB_ADDR + (im2 ? sizeof(STUB_IM2) : sizeof(STUB_IM1));

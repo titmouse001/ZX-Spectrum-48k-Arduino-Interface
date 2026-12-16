@@ -39,8 +39,8 @@
 // -mcall-prologues
 
 // last:
-//Sketch uses 28166 bytes (91%) of program storage space. Maximum is 30720 bytes.
-//Global variables use 1384 bytes (67%) of dynamic memory, leaving 664 bytes for local variables. Maximum is 2048 bytes.
+//Sketch uses 27974 bytes (91%) of program storage space. Maximum is 30720 bytes.
+//Global variables use 1388 bytes (67%) of dynamic memory, leaving 660 bytes for local variables. Maximum is 2048 bytes.
 
 #include <Arduino.h>
 #include "Utils.h"
