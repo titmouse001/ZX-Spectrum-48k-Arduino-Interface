@@ -122,13 +122,14 @@ void Z80Bus::pageRam7FFD(uint8_t value) {
 }
 
 bool Z80Bus::has128KBanking() {
-  Detect128K_Packet pkt;
-  sendBytes8((uint8_t*)&pkt, sizeof(pkt));
-  
-  Utils::delay16(1);  // Fudge or get_IO_Byte fails - need to look into this!
-
-  return get_IO_Byte() == 1;
-  
+  static int8_t cached = -1;
+  if (cached < 0) {
+    Detect128K_Packet pkt;
+    sendBytes8(reinterpret_cast<uint8_t*>(&pkt), sizeof(pkt));
+    Utils::delay16(1);  // TODO: why get_IO_Byte() fails without this
+    cached = (get_IO_Byte() == 1) ? 1 : 0;
+  }
+  return cached == 1;
 }
 
 void Z80Bus::setStackCommand(uint16_t addr) {

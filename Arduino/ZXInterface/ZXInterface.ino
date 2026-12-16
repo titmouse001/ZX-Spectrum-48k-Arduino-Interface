@@ -34,44 +34,23 @@
 // BUT HAD TO UPLOAD USING "Arduino IDE 2.3.10"  (VSC extension wth same config same build/upload but just failed to run!!!)
 // FOR NOW AVOID USING PURPLE NANO LGT8F328 - looking like support on latest arduino nano setup is breaking something!!!
 // -------------------------------------------------------------------------------------
-
 // see README.MD for more info
 
+// -mcall-prologues
 
-// before fatlib savings patch:
-//Sketch uses 29752 bytes (96%) of program storage space. Maximum is 30720 bytes.
-//Global variables use 1436 bytes (70%) of dynamic memory, leaving 612 bytes for local variables. Maximum is 2048 bytes.
-// with fatlib savings patch:
-//Sketch uses 29090 bytes (94%) of program storage space. Maximum is 30720 bytes.
-//Global variables use 1428 bytes (69%) of dynamic memory, leaving 620 bytes for local variables. Maximum is 2048 bytes.
-
-//last update:
-//Sketch uses 29246 bytes (95%) of program storage space. Maximum is 30720 bytes.
-//Global variables use 1428 bytes (69%) of dynamic memory, leaving 620 bytes for local variables. Maximum is 2048 bytes.
-//* Shared code around transfering data *
-//Sketch uses 28196 bytes (91%) of program storage space. Maximum is 30720 bytes.
-//Global variables use 1428 bytes (69%) of dynamic memory, leaving 620 bytes for local variables. Maximum is 2048 bytes.
-// * change to working filename *
-//Sketch uses 28244 bytes (91%) of program storage space. Maximum is 30720 bytes.
+// last:
+//Sketch uses 28166 bytes (91%) of program storage space. Maximum is 30720 bytes.
 //Global variables use 1384 bytes (67%) of dynamic memory, leaving 664 bytes for local variables. Maximum is 2048 bytes.
 
-// -mcall-prologues
 #include <Arduino.h>
-//#include <stdlib.h>
-//#include <avr/wdt.h>
-//#include <EEPROM.h>
-
 #include "Utils.h"
 #include "Menu.h"
-#include "InGamePauseMenu.h"
 #include "Draw.h"
-#include "SdCardSupport.h"
 #include "BufferManager.h"
 #include "Z80Bus.h"
 #include "SnapZ80.h"
 #include "SnapSNA.h"
 #include "Snapshot.h"
-#include "PacketTypes.h"
 #include "PsgPlayer.h"
 #include "AySna.h"
 #include "pin.h"
@@ -133,9 +112,15 @@ void setup() {
     }
   }
 
-  // Display the version (remove sd card to view version)
+  // Display the version + model (remove sd card to view version)
   Utils::clearScreen(COL::CYAN_BLACK);
   Draw::text_P(256 - 24, 192 - 8, F(VERSION));
+  if (Z80Bus::has128KBanking()) {
+    Draw::text_P(0, 192 - 8, F("128K"));
+  } else {
+    Draw::text_P(0, 192 - 8, F("48K"));
+  }
+
   Utils::waitForSDCard_Blocking();  // When blocking shows - "INSERT SD CARD"
   debug();
 }
