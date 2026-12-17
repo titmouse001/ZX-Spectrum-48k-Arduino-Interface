@@ -20,6 +20,14 @@
 
 namespace {
 
+// Caller owns the allocation
+char* allocateDisplayName(FatFile* pFile) {
+  char* displayName = (char*)BufferManager::allocate(ZX_FILENAME_MAX_DISPLAY_LEN + 1);
+  displayName[0] = '\0';
+  pFile->getDisplayName7(displayName, ZX_FILENAME_MAX_DISPLAY_LEN);
+  return displayName;
+}
+
 // Copy the three saved bytes back into fixed bank 5 (screen start).
 void patchTempStackBytes(const uint8_t* damagedScreenBytes) {
   MemoryPacket patchPkt(CMD_Copy, ZX_SCREEN_ADDRESS_START, Snapshot::TEMP_STACK_SIZE);
@@ -74,8 +82,7 @@ void showLoadError(FatFile* pFile, const __FlashStringHelper* reason) {
   Draw::text_P(0, 0, F("Load Error:"));
 
   uint16_t mark = BufferManager::getMark();
-  char* buf = (char*)BufferManager::allocate(ZX_FILENAME_MAX_DISPLAY_LEN + 1);
-  pFile->getDisplayName7(buf, ZX_FILENAME_MAX_DISPLAY_LEN);
+  char* buf = allocateDisplayName(pFile);
   Draw::text(12 * 6, 0, buf);
   BufferManager::freeToMark(mark);
 
@@ -103,9 +110,7 @@ void launch(FatFile* pFile, Z80Registers* regs, const uint8_t* damagedScreenByte
   restoreCorruptedScreenBytes(damagedScreenBytes);
   BufferManager::freeToMark(allocMark);
 
-  char* gameName = (char*)BufferManager::allocate(ZX_FILENAME_MAX_DISPLAY_LEN + 1);
-  gameName[0] = '\0';
-  pFile->getDisplayName7(gameName, ZX_FILENAME_MAX_DISPLAY_LEN);
+  char* gameName = allocateDisplayName(pFile);
   char* ext = strrchr(gameName, '.');
   if (ext != nullptr) {
     *ext = '\0';
