@@ -144,9 +144,8 @@ static const uint8_t slowMoIdx[4] = {0, 4, 8, 12};
 
 bool InGamePauseMenu::process(uint8_t borderColour, const char* gameName) {
   uint8_t selectedIndex = 0;
-
-  // Double Duty : Temporary Grab 'ShiftRegClockPin' as INPUT to monitor Z80's combined /M1 AND /IORQ lines.
-  // As when /M1 and /IORQ are low it's an interrupt acknowledge cycle.
+  // Double Duty : Temporary Grab 'ShiftRegClockPin' as INPUT to monitor Z80's _IORQ line
+  // when A0–A7 holds a valid I/O port address for a read or write.
   pinModeFast(Pin::ShiftRegClockPin, INPUT);  // A2
 
   // ASM equivalent:

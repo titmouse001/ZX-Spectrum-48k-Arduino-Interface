@@ -146,7 +146,6 @@ uint8_t Z80Bus::get_IO_Byte() {
 
   waitHalt_syncWithZ80();  // Wait for OUT cycle
   // 74HC574PW has it's own a supporting circuit low-to-high transition (CLK)
-  // Operation of the OE input does not affect the state of the flip-flops.
   digitalWriteFast(Pin::OE_LATCH, LOW);  // Drive bus with latch data
 
   // Capture time for latch - spec says around 38ns (nanoseconds)

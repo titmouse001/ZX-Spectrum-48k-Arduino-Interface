@@ -19,6 +19,7 @@
  * pin 14/A0   ->  Z80:/NMI   (Z80 input pin)
  * pin 15/A1   ->  ROM:pin 27 (ROM bank select)
  * pin 16/A2   ->  IC:74HC165 (SR-Clock IC pin 2)
+ *                 A2 does double Duty : Temporary Grab 'ShiftRegClockPin' as INPUT to monitor Z80's _IORQ line.
  * pin 17/A3   ->  Z80:/RESET (Z80 input - active low)
  * pin 18/A4   ->  SD-CARD CS  (level shifter (74LVC125) IC pin-5)
  * pin 19/A5   ->  /OE latch for 74HC574 (support for Z80 'OUT' instructions)
@@ -60,9 +61,11 @@ constexpr uint8_t ledPin = 13;  // onboard LED shares SPI:SD SCK
 // Arduino connections to 74HC165:
 // - PB1 (Arduino pin 9)  <- QH (pin 9 on 74HC165): Serial data output (read input bits here)
 // - PC2 (Arduino pin A2) -> CLK (pin 2 on 74HC165): Clock input (shifts out next bit on rising edge)
+//                           *** Double Duty : Temporary Grab 'ShiftRegClockPin' as INPUT to monitor Z80's _IORQ line
+//                               when A0–A7 holds a valid I/O port address for a read or write. ***
 // - PB2 (Arduino pin 10) -> SH/LD (pin 1 on 74HC165): Shift/Load control (LOW to load inputs, HIGH to shift)
 constexpr uint8_t ShiftRegDataPin  = 9;    // PB1: Serial data in from 74HC165 QH
-constexpr uint8_t ShiftRegClockPin = A2;   // PC2: Clock output to 74HC165 CLK
+constexpr uint8_t ShiftRegClockPin = A2;   // PC2: Clock output to 74HC165 CLK (see Double Duty above)
 constexpr uint8_t ShiftRegLatchPin = 10;   // PB2: Latch control to 74HC165 SH/LD
 // ----------------------------------------------------------------------------------------------------
 // Analog input  (see "pins_arduino.h" pulled in by "Arduino.h" )
