@@ -7,6 +7,7 @@
 #include "Z80Bus.h"
 #include "PacketTypes.h"
 #include "Pin.h"
+#include "Input.h"
 
 // -------------------------------------------------------------------------------------
 // NOTES: Before restoring a snapshot we must relocate the Spectrum's Z80 stack to a safe
@@ -89,7 +90,7 @@ void showLoadError(FatFile* pFile, const __FlashStringHelper* reason) {
   if (reason) {
     Draw::text_P(0, 20, reason);
   }
-  Menu::waitForAnyKey();
+  Input::waitForAnyKey();
 }
 
 void abortLoad(FatFile* pFile, const uint8_t* damagedScreenBytes, uint16_t allocMark,
@@ -103,7 +104,7 @@ void abortLoad(FatFile* pFile, const uint8_t* damagedScreenBytes, uint16_t alloc
 }
 
 void launch(FatFile* pFile, Z80Registers* regs, const uint8_t* damagedScreenBytes, uint16_t allocMark) {
-  Menu::waitForRelease();
+  Input::waitForRelease();
 
   uint8_t borderColour = regs->header.borderCol;
   Z80Bus::executeSnapshot(regs);

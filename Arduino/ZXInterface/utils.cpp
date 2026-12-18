@@ -5,7 +5,7 @@
 #include "SdCardSupport.h"
 #include "BufferManager.h"
 #include "z80bus.h"
-#include "menu.h"
+#include "Input.h"
 #include "PacketTypes.h"
 #include "pin.h"
 #include "constants.h"
@@ -200,7 +200,7 @@ void Utils::viewSpeccyMemory() {
   workingArea[1] = (uint8_t)(commandAddr);
 
   // ------------------------------------------------------
-  Menu::Button_t lastBtn = Menu::BUTTON_NONE;
+  Input::Command lastBtn = Input::Command::None;
   bool buttonHeld = false;
   uint32_t lastPress = 0;
   uint32_t lastHold = 0;
@@ -238,10 +238,10 @@ void Utils::viewSpeccyMemory() {
     }
 
     while (true) {
-      Menu::Button_t btn = Menu::getButton();
+      Input::Command btn = Input::read();
 
-      if (btn == Menu::BUTTON_NONE) {
-        lastBtn = Menu::BUTTON_NONE;
+      if (btn == Input::Command::None) {
+        lastBtn = Input::Command::None;
         buttonHeld = false;
         repeatDelay = MAX_REPEAT_KEY_DELAY;
         continue;
@@ -254,8 +254,8 @@ void Utils::viewSpeccyMemory() {
       }
       lastBtn = btn;
 
-      if (btn == Menu::BUTTON_MENU) {
-        Menu::waitForRelease();
+      if (btn == Input::Command::Confirm) {
+        Input::waitForRelease();
         BufferManager::freeToMark(mark);  // frees both allocs
         return;
       }
@@ -270,14 +270,14 @@ void Utils::viewSpeccyMemory() {
       if (!buttonHeld || (now - lastPress >= repeatDelay)) {
         bool acted = false;
 
-        if (btn == Menu::BUTTON_ADVANCE) {
+        if (btn == Input::Command::Advance) {
           currentBaseAddr += ZX_SCREEN_HEIGHT_PIXELS;  // 8 * 24;
           if (currentBaseAddr > 0xFFFF - ZX_SCREEN_HEIGHT_PIXELS) {
             // wrap - but land nicely so we end on 0xFFF8 (start here on 0xFF40)
             currentBaseAddr = 0xFFFF - (ZX_SCREEN_HEIGHT_PIXELS - 1);
           }
           acted = true;
-        } else if (btn == Menu::BUTTON_BACK) {
+        } else if (btn == Input::Command::Back) {
           // wraps
           currentBaseAddr -= ZX_SCREEN_HEIGHT_PIXELS;  // 8 * 24;
           acted = true;
@@ -464,7 +464,6 @@ bool Utils::loadBmpToScreen(FatFile& file) {
 //  Draw::text(0, 0, _c);
   return true;
 }
-
 
 
 

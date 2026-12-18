@@ -8,6 +8,7 @@
 #include "Menu.h"
 #include "Draw.h"
 #include "Constants.h"
+#include "Input.h"
 
 // -----------------------------------------------------------------------------
 // Timing: why the Z80 ISR does not re-enable interrupts.
@@ -182,7 +183,7 @@ void PsgPlayer::play(FatFile* pFile) {
       Draw::text(61 + ch * 64, 176, label);
     }
   }
-  Menu::waitForRelease();      // the key/button that launched us must be let go first
+  Input::waitForRelease();      // the key/button that launched us must be let go first
 
   // ---- prime the read-ahead ---------------------------------------------------
   const uint16_t mark = BufferManager::getMark();
@@ -207,5 +208,5 @@ void PsgPlayer::play(FatFile* pFile) {
   }
 
   BufferManager::freeToMark(mark);
-  Menu::waitForRelease();      // don't let the exit press select something in the menu
+  Input::waitForRelease();      // don't let the exit press select something in the menu
 }

@@ -1,4 +1,5 @@
 #include "Menu.h"
+#include "Input.h"
 #include "Constants.h"
 #include "Utils.h"
 #include "SdCardSupport.h"
@@ -23,6 +24,26 @@ static const char HEADER_LABELS[2][HEADER_LABEL_SIZE] PROGMEM = { "[..]", "[/]" 
 
 static inline uint8_t headerRows() {
   return FolderPath::depth() > 1 ? 2 : FolderPath::depth();  // amount
+}
+
+// Batch-send row attributes as runs of matching colours.
+static void drawAttributeRuns() {
+  uint16_t attrAddr = ZX_SCREEN_ATTR_ADDRESS_START;
+  uint8_t runStart = 0;
+  uint8_t runColour = rowBaseColourCache[0];
+  for (uint8_t i = 1; i < SCREEN_TEXT_ROWS; ++i) {
+    if (rowBaseColourCache[i] != runColour) {
+      const uint16_t runLength = (uint16_t)(i - runStart) << 5;
+      Z80Bus::sendFillCommand(attrAddr, runLength, runColour);
+      attrAddr += runLength; // next starting fill address
+      runStart = i;
+      runColour = rowBaseColourCache[i];
+    }
+  }
+
+  // Flush the final remaining run up to SCREEN_TEXT_ROWS
+  const uint16_t finalRunLength = (uint16_t)(SCREEN_TEXT_ROWS - runStart) << 5;
+  Z80Bus::sendFillCommand(attrAddr, finalRunLength, runColour);
 }
 
 FatFile* Menu::handleMenu() {
@@ -53,15 +74,15 @@ FatFile* Menu::handleMenu() {
 #endif
 
     uint16_t lastIndex = currentFileIndex;
-    MenuAction_t action = getMenuAction(totalFiles);
+    Action action = processInput(totalFiles);
 
     if (!SdCardSupport::isInserted()) {
       Utils::waitForSDCard_Blocking(true);
       totalFiles = rebuildFromRoot();          // new card: start again from the top-level folder
-      action     = ACTION_REFRESH_LIST;
+      action     = Action::RedrawList;
     }
 
-    if (action == ACTION_SELECT_FILE) {
+    if (action == Action::ActivateSelection) {
       const uint8_t headers = headerRows();
 
       if (currentFileIndex < headers) {
@@ -85,7 +106,7 @@ FatFile* Menu::handleMenu() {
           totalFiles = rebuildFromRoot();  // Stale listing as card has changed!
           drawFileList();
           drawHighlightBar();
-          Menu::waitForRelease();
+          Input::waitForRelease();
           continue;
         }
         if (file->isDir()) {
@@ -96,24 +117,24 @@ FatFile* Menu::handleMenu() {
             totalFiles = scanFolder(true);  // new subfolder
           } else {
             file->close();
-            Menu::waitForRelease();
+            Input::waitForRelease();
             continue;     // DO NOTHING! Max depth reached!
           }
         } else {
           return file;  // Selection confirmed. Handing execution off to game launcher.
         }
       }
-      Menu::waitForRelease();
+      Input::waitForRelease();
       Utils::clearScreen(MENU_TEXT_COLOUR); 
       drawFileList();
       drawHighlightBar();
       continue;
     }
 
-    if (action == ACTION_REFRESH_LIST) {
+    if (action == Action::RedrawList) {
       drawFileList();
       drawHighlightBar();
-    } else if (action == ACTION_MOVE_DOWN || action == ACTION_MOVE_UP) {
+    } else if (action == Action::MoveDown || action == Action::MoveUp) {
       // Selection moved within the current page. Do not rescan the SD card.
       const uint16_t oldRow = lastIndex - startFileIndex;
       const uint16_t newRow = currentFileIndex - startFileIndex;
@@ -191,23 +212,7 @@ void Menu::drawFileList() {
         // need a fillwithStride
     }
 
-    // Batch-send attribute fills using run-length encoding
-    uint16_t attrAddr = ZX_SCREEN_ATTR_ADDRESS_START;
-    uint8_t runStart = 0;
-    uint8_t runColour = rowBaseColourCache[0];
-    for (uint8_t i = 1; i < SCREEN_TEXT_ROWS; ++i) {
-        if (rowBaseColourCache[i] != runColour) {
-            const uint16_t runLength = (uint16_t)(i - runStart) << 5; 
-            Z80Bus::sendFillCommand(attrAddr, runLength, runColour);
-            attrAddr += runLength; // next starting fill address
-            runStart = i;
-            runColour = rowBaseColourCache[i];
-        }
-    }
-
-    // Flush the final remaining run up to SCREEN_TEXT_ROWS
-    const uint16_t finalRunLength = (uint16_t)(SCREEN_TEXT_ROWS - runStart) << 5;
-    Z80Bus::sendFillCommand(attrAddr, finalRunLength, runColour);
+    drawAttributeRuns();
     BufferManager::freeToMark(mark);
 }
 
@@ -225,27 +230,27 @@ void Menu::goPage(bool forward, uint8_t row, uint16_t total) {
   if (currentFileIndex >= total) currentFileIndex = total - 1;
 }
 
-Menu::MenuAction_t Menu::getMenuAction(uint16_t totalFiles) {
+Menu::Action Menu::processInput(uint16_t totalFiles) {
   uint16_t virtualTotalFiles = totalFiles + headerRows(); // Skip the [..] / [/] rows added
-  static Button_t lastButton = BUTTON_NONE;
-  const Button_t button = getButton();
+  static Input::Command lastCommand = Input::Command::None;
+  const Input::Command command = Input::read();
 
-  if (button == BUTTON_NONE) {
-    lastButton = BUTTON_NONE;   // release -> next press of any key clicks again
+  if (command == Input::Command::None) {
+    lastCommand = Input::Command::None;   // release -> next press of any key clicks again
     buttonHeld = false;
     buttonDelay = MAX_REPEAT_KEY_DELAY;
-    return ACTION_NONE;
+    return Action::None;
   }
 
   bool clicked = false;
-  if (button != lastButton) {
+  if (command != lastCommand) {
     Utils::playClick();
     clicked = true;
   }
-  lastButton = button;
+  lastCommand = command;
 
-  if (button == BUTTON_MENU) { 
-    return ACTION_SELECT_FILE;
+  if (command == Input::Command::Confirm) { 
+    return Action::ActivateSelection;
   }
 
   const uint32_t now  = millis();
@@ -255,21 +260,21 @@ Menu::MenuAction_t Menu::getMenuAction(uint16_t totalFiles) {
   }
 
   if (!buttonHeld || (now - lastButtonPressTime >= buttonDelay)) {   // not held or delay elapsed
-    MenuAction_t action = ACTION_NONE;
-    if (button == BUTTON_ADVANCE) {
+    Action action = Action::None;
+    if (command == Input::Command::Advance) {
        // Move down or wrap to next page
       if (currentFileIndex < startFileIndex + SCREEN_TEXT_ROWS - 1 && currentFileIndex < virtualTotalFiles - 1) {
         currentFileIndex++;
-        action = ACTION_MOVE_DOWN;
+        action = Action::MoveDown;
       } else {
         goPage(true, 0, virtualTotalFiles);         // wrap to top of next page
-        action = ACTION_REFRESH_LIST;
+        action = Action::RedrawList;
       }
-    } else if (button == BUTTON_BACK) {
+    } else if (command == Input::Command::Back) {
       // Move up or wrap to previous page
       if (currentFileIndex > startFileIndex) { // still inside current page
         currentFileIndex--;
-        action = ACTION_MOVE_UP;
+        action = Action::MoveUp;
       } else {
         if (startFileIndex >= SCREEN_TEXT_ROWS) {  // valid previous page
           startFileIndex -= SCREEN_TEXT_ROWS;
@@ -277,19 +282,19 @@ Menu::MenuAction_t Menu::getMenuAction(uint16_t totalFiles) {
         } else {  // 1st page wraps to last page
           goPage(false, SCREEN_TEXT_ROWS - 1, virtualTotalFiles); // wrap to bottom of prev page
         }
-        action = ACTION_REFRESH_LIST;
+        action = Action::RedrawList;
       }
-    } else if (button == BUTTON_PAGE_DOWN) {
+    } else if (command == Input::Command::PageDown) {
       // Jump forward a full page (Key 'P')
       goPage(true,  currentFileIndex - startFileIndex, virtualTotalFiles); // row captured pre-call
-      action = ACTION_REFRESH_LIST;
-    } else if (button == BUTTON_PAGE_UP) {
+      action = Action::RedrawList;
+    } else if (command == Input::Command::PageUp) {
       // Jump back a full page (Key 'O')
       goPage(false, currentFileIndex - startFileIndex, virtualTotalFiles);
-      action = ACTION_REFRESH_LIST;
+      action = Action::RedrawList;
     }
 
-    if (action != ACTION_NONE) {
+    if (action != Action::None) {
       if (!clicked) {
         Utils::playClick();
       }
@@ -299,7 +304,7 @@ Menu::MenuAction_t Menu::getMenuAction(uint16_t totalFiles) {
       return action;
     }
   }
-  return ACTION_NONE;
+  return Action::None;
 }
  
 uint16_t Menu::rebuildFromRoot() {
@@ -332,26 +337,6 @@ uint16_t Menu::scanFolder(bool reset) {
     }
   }
   return totalFiles;
-}
-
-Menu::Button_t Menu::getButton() {
-  const uint8_t joy = Utils::readJoystick();
-  // bits "XsfFUDLR"
-  if (joy & (0x10 | 0x40)) return BUTTON_MENU;
-  if (joy & 0x01) return BUTTON_PAGE_DOWN;     // Joy left
-  if (joy & 0x02) return BUTTON_PAGE_UP;   // Joy Right
-  if (joy & 0x04) return BUTTON_ADVANCE;     // Joy Down
-  if (joy & 0x08) return BUTTON_BACK;        // Joy UP
-
-  switch (Z80Bus::getKeyboard()) {
-    case 'Q': return BUTTON_BACK;
-    case 'A': return BUTTON_ADVANCE;
-    case 'O': return BUTTON_PAGE_UP;
-    case 'P': return BUTTON_PAGE_DOWN;
-    case 0x0D: return BUTTON_MENU;   // 0x0D=enter
-    case  0 : return BUTTON_NONE;
-    default: return BUTTON_PAGE_OTHER;
-  } 
 }
 
 void Menu::drawHighlightBar() {

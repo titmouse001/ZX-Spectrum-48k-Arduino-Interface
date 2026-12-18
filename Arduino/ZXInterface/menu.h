@@ -9,30 +9,18 @@ class FatFile;
 
 class Menu {
 public:
-enum Button_t {
-    BUTTON_NONE,
-    BUTTON_BACK,
-    BUTTON_MENU,
-    BUTTON_ADVANCE,
-    BUTTON_PAGE_UP,
-    BUTTON_PAGE_DOWN,
-    BUTTON_PAGE_OTHER
-  };
-  enum MenuAction_t {
-    ACTION_NONE,
-    ACTION_SELECT_FILE,
-    ACTION_MOVE_UP,
-    ACTION_MOVE_DOWN,
-    ACTION_REFRESH_LIST
-  };
-
   static FatFile* handleMenu();
-  static Button_t getButton();
-  static inline void waitForRelease() { while (Menu::getButton() != Menu::BUTTON_NONE);  }
-  static inline void waitForAnyKey() { waitForRelease(); while (Menu::getButton() == Menu::BUTTON_NONE);  }
 
   static uint16_t currentFileIndex;
 private:
+  enum class Action : uint8_t {
+    None,
+    ActivateSelection,
+    MoveUp,
+    MoveDown,
+    RedrawList
+  };
+
   static uint32_t lastButtonPressTime;
   static uint32_t lastButtonHoldTime;
   static uint16_t buttonDelay;
@@ -42,7 +30,7 @@ private:
   static void drawFileList(); //bool updateText);
   static uint16_t scanFolder(bool reset = false);
   static uint16_t rebuildFromRoot();
-  static MenuAction_t getMenuAction(uint16_t totalFiles);
+  static Action processInput(uint16_t totalFiles);
   static void drawHighlightBar();
   static void  goPage(bool forward, uint8_t row, uint16_t total);
 

@@ -11,6 +11,7 @@
 #include "utils.h"
 #include "z80bus.h"
 #include "PacketTypes.h"
+#include "Input.h"
 
 
 constexpr uint16_t PM_INITIAL_DELAY = 380;
@@ -81,40 +82,39 @@ void InGamePauseMenu::InGameMenuLoop_Blocking(uint8_t borderColour, const char* 
   }
 }
 
-
 uint8_t InGamePauseMenu::getSelectedMenuOption_Blocking(uint8_t& selectedIndex) {
 
   unsigned long lastActionTime = 0;
   bool isRepeating = false;
-  Menu::Button_t lastButton = Menu::BUTTON_NONE;
+  Input::Command lastCommand = Input::Command::None;
 
   while (true) {
     Utils::show5VoltRailStatus();
 
-    Menu::Button_t currentButton = Menu::getButton();
-    if (currentButton == Menu::BUTTON_NONE) {
-      lastButton = Menu::BUTTON_NONE;
+    Input::Command currentCommand = Input::read();
+    if (currentCommand == Input::Command::None) {
+      lastCommand = Input::Command::None;
       isRepeating = false;
     } else {
       const unsigned long now = millis();
       const uint16_t delayThreshold = isRepeating ? PM_REPEAT_RATE : PM_INITIAL_DELAY;
 
-      if (currentButton != lastButton || (now - lastActionTime) >= delayThreshold) {
-        isRepeating = (currentButton == lastButton); 
+      if (currentCommand != lastCommand || (now - lastActionTime) >= delayThreshold) {
+        isRepeating = (currentCommand == lastCommand); 
         lastActionTime = now;
-        lastButton = currentButton;
+        lastCommand = currentCommand;
 
-        if (currentButton == Menu::BUTTON_ADVANCE && selectedIndex < EXIT) {
+        if (currentCommand == Input::Command::Advance && selectedIndex < EXIT) {
           Utils::playClick();
           Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START + ((selectedIndex + HIGHLIGHT_OFFSET) * 32),
                                   32, COL::BRIGHT_BLACK_WHITE);
           selectedIndex++;
-        } else if (currentButton == Menu::BUTTON_BACK && selectedIndex > RESUME) {
+        } else if (currentCommand == Input::Command::Back && selectedIndex > RESUME) {
           Utils::playClick();
           Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START + ((selectedIndex + HIGHLIGHT_OFFSET) * 32),
                                   32, COL::BRIGHT_BLACK_WHITE);
           selectedIndex--;
-        } else if (currentButton == Menu::BUTTON_MENU) {
+        } else if (currentCommand == Input::Command::Confirm) {
           Utils::playClick();
           return selectedIndex;
         }
@@ -191,7 +191,7 @@ bool InGamePauseMenu::process(uint8_t borderColour, const char* gameName) {
 
    // Save screen to scratch file
   Utils::saveMemory(SCRATCH_FILE, ZX_SCREEN_ADDRESS_START, ZX_SCREEN_BITMAP_SIZE + ZX_SCREEN_ATTR_SIZE);
-  Menu::waitForRelease();  // just incase button is still held after entering pause menu
+  Input::waitForRelease();  // just incase button is still held after entering pause menu
   
   Z80Bus::SetBorderColour(0);
 
@@ -213,7 +213,7 @@ bool InGamePauseMenu::process(uint8_t borderColour, const char* gameName) {
     result = getSelectedMenuOption_Blocking(selectedIndex);
 
     Utils::clearScreen(COL::BRIGHT_BLACK_WHITE);
-    Menu::waitForRelease();
+    Input::waitForRelease();
     switch (result) {
       case SAVE_SNA:
         handleSaveSnapshot(z80Registers, gameName);
@@ -244,7 +244,7 @@ bool InGamePauseMenu::process(uint8_t borderColour, const char* gameName) {
     }
   } while ( result != RESUME && result != EXIT);
 
-  Menu::waitForRelease();
+  Input::waitForRelease();
   
   // restore pause menu screen
   while (!Utils::loadMemory(SCRATCH_FILE, ZX_SCREEN_ADDRESS_START, ZX_SCREEN_BITMAP_SIZE + ZX_SCREEN_ATTR_SIZE)) {

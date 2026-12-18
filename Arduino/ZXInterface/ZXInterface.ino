@@ -41,6 +41,9 @@
 // last:
 //Sketch uses 27974 bytes (91%) of program storage space. Maximum is 30720 bytes.
 //Global variables use 1388 bytes (67%) of dynamic memory, leaving 660 bytes for local variables. Maximum is 2048 bytes.
+//  generic input
+//Sketch uses 27886 bytes (90%) of program storage space. Maximum is 30720 bytes.
+//Global variables use 1388 bytes (67%) of dynamic memory, leaving 660 bytes for local variables. Maximum is 2048 bytes.
 
 #include <Arduino.h>
 #include "Utils.h"
@@ -54,6 +57,7 @@
 #include "PsgPlayer.h"
 #include "AySna.h"
 #include "pin.h"
+#include "Input.h"
 
 // AY tune prompt is shown after selecting a multi-song .AY file.
 int16_t selectAyTune_Blocking(uint16_t songCount, uint16_t defaultSong);
@@ -152,8 +156,8 @@ void loop() {
       PsgPlayer::play(pFile);
     } else if (strcasecmp(extension, "bmp") == 0) {
       Utils::loadBmpToScreen(*pFile);
-      Menu::waitForAnyKey();
-      Menu::waitForRelease();
+      Input::waitForAnyKey();
+      Input::waitForRelease();
     }
     else { //} if (strcasecmp(extension, "txt") == 0) {
       handleTxtFile(pFile);
@@ -169,8 +173,7 @@ void handleScrFile(FatFile* pFile) {
 //  Utils::clearScreen(0);
   if (pFile->fileSize() == ZX_SCREEN_TOTAL_SIZE) {
     Z80Bus::transferSnaData(pFile, ZX_SCREEN_ADDRESS_START, ZX_SCREEN_TOTAL_SIZE);
-    Menu::waitForAnyKey();
-   // Utils::clearScreen(0);
+    Input::waitForAnyKey();
   }
 }
 
@@ -190,7 +193,7 @@ int16_t selectAyTune_Blocking(uint16_t songCount, uint16_t defaultSong) {
   char* countText = &selectedText[0];  // reused
   itoa((int)songCount, countText, 10);
 
-  Menu::waitForRelease();
+  Input::waitForRelease();
   while (Z80Bus::getKeyboard() != 0) {
     Utils::delay16(20);
   }
@@ -201,30 +204,30 @@ int16_t selectAyTune_Blocking(uint16_t songCount, uint16_t defaultSong) {
   Draw::text_P(INFO_X, INFO_Y, F("Q/A & ENTER=Play"));
   //Draw::text_P(32, EXIT_INFO_Y, F("(NOTE:Interface button exits player)"));
 
-  uint8_t previousKey = 0;
+  Input::Command previousKey = Input::Command::None;
   while (true) {
     itoa((int)(selectedSong+1000), selectedText, 10);  // zero-pad hack (&selectedText[1] to use now)
     selectedText[4]='/';
     selectedText[5]='\0';
     Draw::text(TITLE_X+(10*8), TITLE_Y, selectedText+1); // +1 to skip +1000 hack
-    Menu::Button_t key = Menu::getButton();
+    Input::Command key = Input::read();
 
-    if (key == Menu::ACTION_NONE) {
-      previousKey = 0;
+    if (key == Input::Command::None) {
+      previousKey = Input::Command::None;
     } else if (key != previousKey) {
       previousKey = key;
-      if (key ==Menu::BUTTON_BACK || key ==Menu::BUTTON_PAGE_DOWN ) {  //Q
+      if (key == Input::Command::Back || key == Input::Command::PageDown) {  //Q
         ++selectedSong;
         if (selectedSong > songCount) {
           selectedSong=1;
         }
-      } else if (key == Menu::BUTTON_ADVANCE  || key ==Menu::BUTTON_PAGE_UP   ) {  //A
+      } else if (key == Input::Command::Advance || key == Input::Command::PageUp) {  //A
         --selectedSong;
-        if (selectedSong == 0 ) {
+        if (selectedSong == 0) {
           selectedSong = songCount;
         }
-      } else if (key ==  Menu::BUTTON_MENU) {  // ENTER: play the displayed tune
-        Menu::waitForRelease();
+      } else if (key == Input::Command::Confirm) {  // ENTER: play the displayed tune
+        Input::waitForRelease();
         return (int16_t)selectedSong;
       } else {
         Utils::delay16(20);
@@ -265,7 +268,7 @@ void handleAyStream(FatFile* pFile, int16_t songNumber) {
     Z80Bus::setStackCommand(0xFFFF);
     Utils::clearScreen(COL::BLACK_WHITE);
     Draw::text_P(0, 0, F("AY load error"));
-    Menu::waitForAnyKey();
+    Input::waitForAnyKey();
   }
   AySna::stop();
 }
@@ -305,16 +308,16 @@ void handleTxtFile(FatFile* pFile) {
     uint32_t nextPos = pFile->curPosition();
     bool canFwd = pFile->available();
 
-    Menu::waitForRelease();
+        Input::waitForRelease();
     // Block until button press
-    Menu::Button_t btn;
-    while ((btn = Menu::getButton()) == Menu::BUTTON_NONE);
+    Input::Command btn;
+    while ((btn = Input::read()) == Input::Command::None);
 
-    if (btn == Menu::BUTTON_MENU) break;
-    if (btn == Menu::BUTTON_ADVANCE && canFwd) {
+    if (btn == Input::Command::Confirm) break;
+    if (btn == Input::Command::Advance && canFwd) {
       pageStartPos = nextPos;
       currentPage++;
-    } else if (btn == Menu::BUTTON_BACK && currentPage > 0) {
+    } else if (btn == Input::Command::Back && currentPage > 0) {
       currentPage--;
       pageStartPos = 0;  // Re-scan logic
       for (uint16_t p = 0; p < currentPage; p++) {
@@ -327,11 +330,12 @@ void handleTxtFile(FatFile* pFile) {
     }
 
     const uint32_t wait = millis() + 350;
-    while (Menu::getButton() != Menu::BUTTON_NONE && millis() < wait);
+    while (Input::read() != Input::Command::None && millis() < wait);
   }
 
   BufferManager::freeToMark(mark);
-  Menu::waitForRelease();
+  Input::waitForRelease();
+
 }
 
 void debug() {
