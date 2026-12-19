@@ -168,7 +168,7 @@ bool checkZ80FileValidity(FatFile* pFile, Z80HeaderInfo* info,
   const MachineType machine = getMachineDetails(info->version, info->hw_mode);
   if (machine == MACHINE_UNKNOWN) return false;
   if (machine == MACHINE_128K && !Z80Bus::has128KBanking()) {
-    *reason = F("Requires 128K Spectrum");
+    *reason = F("128K ONLY");
     return false;
   }
 

@@ -8,6 +8,7 @@
 #include "PacketTypes.h"
 #include "Pin.h"
 #include "Input.h"
+#include "Settings.h"
 
 // -------------------------------------------------------------------------------------
 // NOTES: Before restoring a snapshot we must relocate the Spectrum's Z80 stack to a safe
@@ -63,7 +64,7 @@ void restoreCorruptedScreenBytes(const uint8_t* damagedScreenBytes) {
 
   // About to restore the stock ROM and continue game
   // We need to put something useful on the output pins for joystick port 0x1F.
-  PORTD = Utils::readJoystick() & INPUT_MASK;
+  PORTD = Settings::mapJoystickOutput(Utils::readJoystick());
 
   Z80Bus::setStockRom();                 // again... stock rom escapes the idle loop via its NOPs
   delayMicroseconds(DELAY_US);           // Let the stock rom catch up
@@ -80,7 +81,7 @@ void setTempStack() {
 void showLoadError(FatFile* pFile, const __FlashStringHelper* reason) {
   Utils::clearScreen(COL::BLACK_WHITE);
   Utils::clearTopBar(COL::FLASH_RED_WHITE);
-  Draw::text_P(0, 0, F("Load Error:"));
+  Draw::text_P(0, 0, F("LOAD ERROR"));
 
   uint16_t mark = BufferManager::getMark();
   char* buf = allocateDisplayName(pFile);

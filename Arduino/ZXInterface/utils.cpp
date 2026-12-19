@@ -9,10 +9,13 @@
 #include "PacketTypes.h"
 #include "pin.h"
 #include "constants.h"
+#include "Settings.h"
 #include "bmp.h"
+//#include "QOI.h"
 
 
 void Utils::playClick() {
+  if (!Settings::get().uiSounds) return;
   PlayClick playClick;
   Z80Bus::sendBytes8((uint8_t*)&playClick, sizeof(PlayClick));
 }
@@ -24,11 +27,12 @@ void Utils::clearScreen(uint8_t col) {
   Z80Bus::sendBytes8((uint8_t*)&pktBitmap, sizeof(ClearScreenBitmap));
 }
 
-// Kempston Joystick Support:
-// 1. The Arduino polls the joystick via a 74HC165 shift register.
-// 2. When the Spectrum performs an IN (C) instruction (e.g. LD C,$1F; IN D,(C)), the Arduino drives the Z80 data bus.
-//    A 74HC32 combines the /IORQ, /RD, and /A7 signals to detect when the joystick port is being accessed.
-//    A 74HC245D transceiver connects the Arduino to the Z80 to send joystick data, and it is tri-stated when not in use.
+// DB9 joystick input -> Kempston output (Atari-style DB9 joystick pinout):
+// 1. A compatible 9-pin DB9 joystick/controller is sampled by the Arduino via a 74HC165.
+// 2. The Arduino reads the controller.
+// 3. The interface sends to the Spectrum as Kempston joystick data.
+// 4. A 74HC32 decodes the Kempston port access; a 74HC245D drives the Z80 data bus and
+//    remains tri-stated when the Spectrum is not reading the joystick port.
 
 //__attribute__((optimize("-Ofast")))
 uint8_t Utils::readJoystick() {
@@ -323,7 +327,7 @@ void Utils::waitForSDCard_Blocking(bool clearScreen) {
   if (!SdCardSupport::init()) { 
     if (doText) {
       doText = false;
-      Draw::text_P(80, 90, F("INSERT SD CARD"));
+      Draw::text_P(80, 90, F("NO SD CARD"));
     }
     do { 
       Utils::delay16(20);
@@ -618,11 +622,428 @@ bool Utils::loadBmpToScreen(FatFile& file) {
 //   }
 // }
 
-  //=============================
 
-  //
-  // NOTES:
-  // 1,000,000 microseconds to a second
-  // T-States: 4 + 4 + 12 = 20 ish (NOP,dec,jr)
-  // 1 T-state on a ZX Spectrum 48K is approximately 0.2857 microseconds.
-  // 20 T-States / 0.285714 = 70 t-states
+
+
+// -----------------------------------------------------------------------------
+// QOI -> ZX Spectrum colour screen support
+// -----------------------------------------------------------------------------
+// The Spectrum has one INK/PAPER pair per 8x8 cell, with one shared BRIGHT bit.
+// This loader makes two streaming passes over the QOI file:
+//   1. Pick the two most common Spectrum colours in each 8x8 cell and write
+//      the 768 attribute bytes.
+//   2. Re-decode the image and use a small 4x4 ordered dither between that
+//      cell's INK and PAPER colours while writing the 1-bit bitmap.
+// No full image is held in Nano SRAM.
+
+/*
+namespace {
+
+class QoiStreamReader {
+public:
+  explicit QoiStreamReader(FatFile& file) : _file(file), _pos(0), _size(0) {}
+
+  bool readByte(uint8_t& value) {
+    if (_pos >= _size) {
+      const int count = _file.read(_buffer, sizeof(_buffer));
+      if (count <= 0) return false;
+      _pos = 0;
+      _size = (uint8_t)count; // at most sizeof(_buffer) == 32
+    }
+    value = _buffer[_pos++];
+    return true;
+  }
+
+private:
+  FatFile& _file;
+  uint8_t _buffer[32];
+  uint8_t _pos;
+  uint8_t _size;
+};
+
+static uint8_t qoiHash(const QoiPixel& p) {
+  const uint16_t hash = (uint16_t)p.r * 3u + (uint16_t)p.g * 5u +
+                        (uint16_t)p.b * 7u + (uint16_t)p.a * 11u;
+  return (uint8_t)(hash & 0x3Fu);
+}
+
+class QoiDecoder {
+public:
+  QoiDecoder(QoiStreamReader& reader, uint32_t pixelCount)
+    : _reader(reader), _pixel{0, 0, 0, 255}, _remaining(pixelCount), _run(0) {
+    memset(_index, 0, sizeof(_index));
+  }
+
+  bool next(QoiPixel& output) {
+    if (_remaining == 0) return false;
+
+    if (_run != 0) {
+      --_run;
+    } else {
+      uint8_t b1;
+      if (!_reader.readByte(b1)) return false;
+
+      if (b1 == 0xFE) {                  // QOI_OP_RGB
+        if (!_reader.readByte(_pixel.r) || !_reader.readByte(_pixel.g) ||
+            !_reader.readByte(_pixel.b)) return false;
+      } else if (b1 == 0xFF) {           // QOI_OP_RGBA
+        if (!_reader.readByte(_pixel.r) || !_reader.readByte(_pixel.g) ||
+            !_reader.readByte(_pixel.b) || !_reader.readByte(_pixel.a)) return false;
+      } else {
+        switch (b1 & 0xC0) {
+          case 0x00:                    // QOI_OP_INDEX
+            _pixel = _index[b1 & 0x3F];
+            break;
+
+          case 0x40: {                  // QOI_OP_DIFF
+            const int8_t dr = (int8_t)((b1 >> 4) & 0x03) - 2;
+            const int8_t dg = (int8_t)((b1 >> 2) & 0x03) - 2;
+            const int8_t db = (int8_t)(b1 & 0x03) - 2;
+            _pixel.r = (uint8_t)(_pixel.r + dr);
+            _pixel.g = (uint8_t)(_pixel.g + dg);
+            _pixel.b = (uint8_t)(_pixel.b + db);
+            break;
+          }
+
+          case 0x80: {                  // QOI_OP_LUMA
+            uint8_t b2;
+            if (!_reader.readByte(b2)) return false;
+            const int8_t dg = (int8_t)(b1 & 0x3F) - 32;
+            const int8_t dr_dg = (int8_t)(b2 >> 4) - 8;
+            const int8_t db_dg = (int8_t)(b2 & 0x0F) - 8;
+            _pixel.r = (uint8_t)(_pixel.r + dg + dr_dg);
+            _pixel.g = (uint8_t)(_pixel.g + dg);
+            _pixel.b = (uint8_t)(_pixel.b + dg + db_dg);
+            break;
+          }
+
+          default:                       // QOI_OP_RUN
+            _run = b1 & 0x3F;            // this pixel plus _run repeats
+            if (_run > (_remaining - 1UL)) return false;
+            break;
+        }
+      }
+
+      _index[qoiHash(_pixel)] = _pixel;
+    }
+
+    output = _pixel;
+    --_remaining;
+    return true;
+  }
+
+  bool finished() const { return _remaining == 0; }
+
+private:
+  QoiStreamReader& _reader;
+  QoiPixel _index[64];
+  QoiPixel _pixel;
+  uint32_t _remaining;
+  uint8_t _run;
+};
+
+// Palette order follows the Spectrum attribute bits: black, blue, red,
+// magenta, green, cyan, yellow, white. Entries 8-15 are BRIGHT.
+static const uint8_t QOI_ZX_PALETTE[16][3] PROGMEM = {
+  {  0,   0,   0}, {  0,   0, 205}, {205,   0,   0}, {205,   0, 205},
+  {  0, 205,   0}, {  0, 205, 205}, {205, 205,   0}, {205, 205, 205},
+  {  0,   0,   0}, {  0,   0, 255}, {255,   0,   0}, {255,   0, 255},
+  {  0, 255,   0}, {  0, 255, 255}, {255, 255,   0}, {255, 255, 255}
+};
+
+static const uint8_t QOI_BAYER4[16] PROGMEM = {
+   0,  8,  2, 10,
+  12,  4, 14,  6,
+   3, 11,  1,  9,
+  15,  7, 13,  5
+};
+
+static uint8_t qoiPaletteChannel(uint8_t colour, uint8_t channel) {
+  return pgm_read_byte(&QOI_ZX_PALETTE[colour & 0x0F][channel]);
+}
+
+static uint8_t qoiComposite(uint8_t channel, uint8_t alpha) {
+  return (uint8_t)(((uint16_t)channel * alpha + 127u) / 255u);
+}
+
+static uint8_t qoiNearestPalette(const QoiPixel& p) {
+  const uint8_t r = qoiComposite(p.r, p.a);
+  const uint8_t g = qoiComposite(p.g, p.a);
+  const uint8_t b = qoiComposite(p.b, p.a);
+  uint32_t bestDistance = 0xFFFFFFFFUL;
+  uint8_t best = 0;
+
+  for (uint8_t i = 0; i < 16; ++i) {
+    // Use 32-bit signed intermediates: AVR int is only 16 bits, and
+    // channel differences can be as large as 255 (255 * 255 overflows int16).
+    const int32_t dr = (int16_t)r - qoiPaletteChannel(i, 0);
+    const int32_t dg = (int16_t)g - qoiPaletteChannel(i, 1);
+    const int32_t db = (int16_t)b - qoiPaletteChannel(i, 2);
+    const uint32_t distance = (uint32_t)(dr * dr) +
+                              (uint32_t)(dg * dg) * 2UL +
+                              (uint32_t)(db * db);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = i;
+    }
+  }
+  return best;
+}
+
+static void qoiSetPacked4(uint8_t* row, uint16_t x, uint8_t value) {
+  uint8_t& target = row[x >> 1];
+  if ((x & 1u) == 0) target = (uint8_t)((target & 0x0F) | (value << 4));
+  else               target = (uint8_t)((target & 0xF0) | (value & 0x0F));
+}
+
+static uint8_t qoiGetPacked4(const uint8_t* row, uint16_t x) {
+  const uint8_t value = row[x >> 1];
+  return (x & 1u) ? (value & 0x0F) : (value >> 4);
+}
+
+static bool qoiReadEndMarker(QoiStreamReader& reader) {
+  for (uint8_t i = 0; i < QOI_END_MARKER_SIZE; ++i) {
+    uint8_t value;
+    if (!reader.readByte(value) || value != (i == 7 ? 0x01 : 0x00)) return false;
+  }
+  return true;
+}
+
+static uint16_t qoiAttributeRowAddress(uint8_t row) {
+  // Spectrum attributes are a linear 24-row x 32-column table at 0x5800.
+  return (uint16_t)(ZX_SCREEN_ATTR_ADDRESS_START + (uint16_t)row * 32u);
+}
+
+static void qoiSend32(uint16_t address, const uint8_t* data) {
+  Copy32Packet packet{};
+  packet.dest_addr_high = (uint8_t)(address >> 8);
+  packet.dest_addr_low  = (uint8_t)address;
+  Z80Bus::sendBytes8((uint8_t*)&packet, sizeof(packet));
+  Z80Bus::sendBytes8((uint8_t*)data, 32);
+}
+
+// Pick the best same-BRIGHT pair for each 8x8 cell. We choose the two most
+// frequent palette entries in each brightness group, then the group whose
+// best pair covers the most pixels. PAPER is the more frequent colour.
+static void qoiChooseAttributes(uint8_t counts[32][16], uint8_t attributes[32]) {
+  for (uint8_t cell = 0; cell < 32; ++cell) {
+    uint8_t bestScore = 0;
+    uint8_t bestBright = 0;
+    uint8_t bestPaper = 0;
+    uint8_t bestInk = 0;
+
+    for (uint8_t bright = 0; bright < 2; ++bright) {
+      const uint8_t base = bright ? 8 : 0;
+      uint8_t firstColour = base;
+      uint8_t secondColour = base;
+      uint8_t firstCount = 0;
+      uint8_t secondCount = 0;
+
+      for (uint8_t colour = base; colour < (uint8_t)(base + 8); ++colour) {
+        const uint8_t count = counts[cell][colour];
+        if (count > firstCount) {
+          secondCount = firstCount;
+          secondColour = firstColour;
+          firstCount = count;
+          firstColour = colour;
+        } else if (count > secondCount) {
+          secondCount = count;
+          secondColour = colour;
+        }
+      }
+
+      const uint8_t score = (uint8_t)(firstCount + secondCount);
+      if (score > bestScore || bright == 0) {
+        bestScore = score;
+        bestBright = bright;
+        bestPaper = firstColour;
+        bestInk = (secondCount == 0) ? firstColour : secondColour;
+      }
+    }
+
+    attributes[cell] = (uint8_t)((bestBright ? 0x40 : 0) |
+                                  ((bestPaper & 7u) << 3) |
+                                  (bestInk & 7u));
+  }
+}
+
+// Pass 1: build one packed 4-bit palette-index scanline, collect a histogram
+// for each 8x8 cell, then write its Spectrum attribute row when 8 output rows
+// have been accumulated. This also handles source images shorter than 192px.
+static bool qoiBuildAttributes(FatFile& file, uint32_t width, uint32_t height,
+                               uint32_t pixelCount) {
+  QoiStreamReader reader(file);
+  QoiDecoder decoder(reader, pixelCount);
+  uint8_t paletteRow[128];
+  uint8_t counts[32][16];
+  memset(counts, 0, sizeof(counts));
+
+  uint16_t destY = 0;
+  uint8_t attributeRow = 0;
+  for (uint32_t srcY = 0; srcY < height; ++srcY) {
+    memset(paletteRow, 0, sizeof(paletteRow));
+    uint16_t destX = 0;
+
+    for (uint32_t srcX = 0; srcX < width; ++srcX) {
+      QoiPixel pixel;
+      if (!decoder.next(pixel)) return false;
+      const uint8_t colour = qoiNearestPalette(pixel);
+
+      while (destX < 256 && (((uint32_t)destX * width) >> 8) == srcX) {
+        qoiSetPacked4(paletteRow, destX, colour);
+        ++destX;
+      }
+    }
+    if (destX != 256) return false;
+
+    while (destY < 192 && (((uint32_t)destY * height) / 192UL) == srcY) {
+      for (uint16_t x = 0; x < 256; ++x) {
+        ++counts[x >> 3][qoiGetPacked4(paletteRow, x)];
+      }
+      ++destY;
+
+      if ((destY & 7u) == 0) {
+        uint8_t attributes[32];
+        qoiChooseAttributes(counts, attributes);
+        qoiSend32(qoiAttributeRowAddress(attributeRow), attributes);
+        ++attributeRow;
+        memset(counts, 0, sizeof(counts));
+      }
+    }
+  }
+
+  return destY == 192 && attributeRow == 24 &&
+         decoder.finished() && qoiReadEndMarker(reader);
+}
+
+static uint32_t qoiPaletteDistance(uint8_t first, uint8_t second) {
+  // Keep products 32-bit on AVR (ATmega328P has 16-bit int).
+  const int32_t dr = (int16_t)qoiPaletteChannel(first, 0) - qoiPaletteChannel(second, 0);
+  const int32_t dg = (int16_t)qoiPaletteChannel(first, 1) - qoiPaletteChannel(second, 1);
+  const int32_t db = (int16_t)qoiPaletteChannel(first, 2) - qoiPaletteChannel(second, 2);
+  return (uint32_t)(dr * dr) + (uint32_t)(dg * dg) * 2UL +
+         (uint32_t)(db * db);
+}
+
+static bool qoiDitherPaletteToInk(uint8_t sample, uint8_t ink, uint8_t paper,
+                                  uint8_t x, uint8_t y) {
+  if (ink == paper) return false;
+
+  const uint32_t dInk = qoiPaletteDistance(sample, ink);
+  const uint32_t dPaper = qoiPaletteDistance(sample, paper);
+  const uint32_t total = dInk + dPaper;
+  if (total == 0) return false;
+
+  const uint8_t matrix = pgm_read_byte(&QOI_BAYER4[((y & 3u) << 2) | (x & 3u)]);
+  const uint8_t threshold = (uint8_t)(matrix * 2u + 1u); // 1..31
+  return (dPaper * 32UL) > (total * threshold);
+}
+
+// Pass 2: decode again, now using the stored attributes to dither between
+// each cell's INK and PAPER colours and write the normal ZX bitmap scanlines.
+static bool qoiDrawBitmap(FatFile& file, uint32_t width, uint32_t height,
+                          uint32_t pixelCount) {
+  QoiStreamReader reader(file);
+  QoiDecoder decoder(reader, pixelCount);
+  // 4-bit palette indices: 128 bytes instead of a 768-byte RGB scanline.
+  uint8_t paletteRow[128];
+  uint8_t attributes[32];
+  uint8_t bitmapRow[32];
+  uint16_t destY = 0;
+
+  for (uint32_t srcY = 0; srcY < height; ++srcY) {
+    memset(paletteRow, 0, sizeof(paletteRow));
+    uint16_t destX = 0;
+    for (uint32_t srcX = 0; srcX < width; ++srcX) {
+      QoiPixel pixel;
+      if (!decoder.next(pixel)) return false;
+      const uint8_t colour = qoiNearestPalette(pixel);
+
+      while (destX < 256 && (((uint32_t)destX * width) >> 8) == srcX) {
+        qoiSetPacked4(paletteRow, destX, colour);
+        ++destX;
+      }
+    }
+    if (destX != 256) return false;
+
+    while (destY < 192 && (((uint32_t)destY * height) / 192UL) == srcY) {
+      if ((destY & 7u) == 0) {
+        const uint16_t attrAddress = qoiAttributeRowAddress((uint8_t)(destY >> 3));
+        Z80Bus::beginBulkRead(attrAddress, 32);
+        for (uint8_t i = 0; i < 32; ++i) attributes[i] = Z80Bus::bulkReadByte();
+        Z80Bus::endBulkRead();
+      }
+
+      memset(bitmapRow, 0, sizeof(bitmapRow));
+      for (uint16_t x = 0; x < 256; ++x) {
+        const uint8_t attr = attributes[x >> 3];
+        const uint8_t brightBase = (attr & 0x40u) ? 8 : 0;
+        const uint8_t paper = (uint8_t)(brightBase | ((attr >> 3) & 7u));
+        const uint8_t ink = (uint8_t)(brightBase | (attr & 7u));
+        const uint8_t sample = qoiGetPacked4(paletteRow, x);
+
+        if (qoiDitherPaletteToInk(sample, ink, paper,
+                                  (uint8_t)x, (uint8_t)destY)) {
+          bitmapRow[x >> 3] |= (uint8_t)(0x80u >> (x & 7u));
+        }
+      }
+
+      const uint16_t bitmapAddress = Utils::zx_spectrum_screen_address((uint8_t)destY);
+      qoiSend32(bitmapAddress, bitmapRow);
+      ++destY;
+    }
+  }
+
+  return destY == 192 && decoder.finished() && qoiReadEndMarker(reader);
+}
+
+} // namespace
+
+// QOI loader: stretches any valid non-zero image to 256x192. The Spectrum
+// attribute RAM receives one best-fit INK/PAPER pair per 8x8 character cell.
+bool Utils::loadQoiToScreen(FatFile& file) {
+  uint8_t header[QOI_HEADER_SIZE];
+  if (file.read(header, sizeof(header)) != (int)sizeof(header) ||
+      header[0] != 'q' || header[1] != 'o' ||
+      header[2] != 'i' || header[3] != 'f') {
+    file.close();
+    return false;
+  }
+
+  const uint32_t width = ((uint32_t)header[4] << 24) |
+                         ((uint32_t)header[5] << 16) |
+                         ((uint32_t)header[6] << 8)  | header[7];
+  const uint32_t height = ((uint32_t)header[8] << 24) |
+                          ((uint32_t)header[9] << 16) |
+                          ((uint32_t)header[10] << 8) | header[11];
+  const uint8_t channels = header[12];
+  const uint8_t colourSpace = header[13];
+
+  if (width == 0 || height == 0 || width > 65535UL || height > 65535UL ||
+      (channels != 3 && channels != 4) || colourSpace > 1) {
+    file.close();
+    return false;
+  }
+
+  const uint32_t pixelCount = width * height;
+  bool ok = true;
+
+  // The attribute pass replaces all 768 attribute bytes. Keep the familiar
+  // BMP-loader fallback colour visible while the first pass is running.
+  Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START,
+                          ZX_SCREEN_ATTR_SIZE, COL::WHITE_BLACK);
+
+  if (!qoiBuildAttributes(file, width, height, pixelCount)) {
+    ok = false;
+  } else if (!file.seekSet(QOI_HEADER_SIZE)) {
+    ok = false;
+  } else if (!qoiDrawBitmap(file, width, height, pixelCount)) {
+    ok = false;
+  }
+
+  file.close();
+  return ok;
+}
+
+
+*/

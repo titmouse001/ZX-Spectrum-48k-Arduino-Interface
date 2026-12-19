@@ -54,7 +54,6 @@ struct __attribute__ ((packed)) Z80Registers {
 
 namespace Utils {
 
-//void resetSystem();
 Z80Registers* storeZ80States();
 void restoreZ80States(Z80Registers* regs);
 
@@ -76,20 +75,12 @@ void show5VoltRailStatus();
 uint16_t zx_spectrum_screen_address(uint8_t x, uint8_t y);
 uint16_t zx_spectrum_screen_address(uint8_t y);
     
-//void memsetZero(byte* b, uint16_t len);
-// void join6Bits(byte* output, uint8_t input, uint16_t bitPosition);
 void delay16(uint16_t ms);
 
 void streamZ80ToFile(FatFile& f, uint16_t addr, uint16_t size);
 void playClick();
-//bool loadBmpToScreen(const char* filename);   // 256x192 1-bit BMP only
-bool loadBmpToScreen(FatFile& file) ;
-
-/* unused so far...
-void joinBits(byte* output, uint8_t input, uint16_t bitWidth, uint16_t bitPosition);
-byte reverseBits(byte data);
-void swap(byte &a, byte &b);
-*/
+bool loadBmpToScreen(FatFile& file);
+//bool loadQoiToScreen(FatFile& file); 
 
 }  // namespace Utils
 

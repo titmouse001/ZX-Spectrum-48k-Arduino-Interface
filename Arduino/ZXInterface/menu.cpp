@@ -8,6 +8,7 @@
 #include "draw.h"
 #include "Z80Bus.h"
 #include "PacketTypes.h"
+#include "Settings.h"
 
 uint32_t Menu::lastButtonPressTime = 0;
 uint32_t Menu::lastButtonHoldTime = 0;
@@ -16,15 +17,21 @@ uint16_t Menu::currentFileIndex = 0;
 uint16_t Menu::startFileIndex = 0;
 bool     Menu::buttonHeld = false;
 
-constexpr uint8_t MENU_TEXT_COLOUR = COL::BRIGHT_BLACK_WHITE;
-constexpr uint8_t MENU_DIR_COLOUR = COL::BRIGHT_BLACK_CYAN;
-static uint8_t rowBaseColourCache[SCREEN_TEXT_ROWS];  // Cache highlight bars
-constexpr uint8_t HEADER_LABEL_SIZE = 5;   // "[..]" + NUL
-static const char HEADER_LABELS[2][HEADER_LABEL_SIZE] PROGMEM = { "[..]", "[/]" };  // in flash
-
 static inline uint8_t headerRows() {
   return FolderPath::depth() > 1 ? 2 : FolderPath::depth();  // amount
 }
+
+static inline uint8_t menuTextColour() { return Settings::menuTextColour(); }
+static inline uint8_t menuDirColour() { return Settings::menuDirectoryColour(); }
+static inline uint8_t menuHighlightColour() { return Settings::menuHighlightColour(); }
+static inline uint8_t configRows() { return FolderPath::inSubFolder() ? 0 : 1; }
+static inline uint8_t specialRows() { return headerRows() + configRows(); }
+
+constexpr uint8_t CONFIG_LABEL_SIZE = 9;  // "[CONFIG]" + NUL
+static const char CONFIG_LABEL[CONFIG_LABEL_SIZE] PROGMEM = "[CONFIG]";
+static uint8_t rowBaseColourCache[SCREEN_TEXT_ROWS];  // Cache highlight bars
+constexpr uint8_t HEADER_LABEL_SIZE = 5;   // "[..]" + NUL
+static const char HEADER_LABELS[2][HEADER_LABEL_SIZE] PROGMEM = { "[..]", "[/]" };  // in flash
 
 // Batch-send row attributes as runs of matching colours.
 static void drawAttributeRuns() {
@@ -48,11 +55,11 @@ static void drawAttributeRuns() {
 
 FatFile* Menu::handleMenu() {
   SdCardSupport::syncRootToDepth();    // Re-synchronize the menu
-  Utils::clearScreen(MENU_TEXT_COLOUR);
+  Utils::clearScreen(menuTextColour());
   uint16_t totalFiles = scanFolder();
 
   // did the folder contents grow
-  uint16_t virtualTotalFiles = totalFiles + headerRows();
+  uint16_t virtualTotalFiles = totalFiles + specialRows();
   if (virtualTotalFiles > 0 && currentFileIndex >= virtualTotalFiles) {
     currentFileIndex = virtualTotalFiles - 1;
     startFileIndex = (currentFileIndex / SCREEN_TEXT_ROWS) * SCREEN_TEXT_ROWS;
@@ -84,23 +91,34 @@ FatFile* Menu::handleMenu() {
 
     if (action == Action::ActivateSelection) {
       const uint8_t headers = headerRows();
+      const uint8_t configOffset = configRows();
 
-      if (currentFileIndex < headers) {
-        // Folder root/back navigation
+      if (configOffset && currentFileIndex == 0) {
+        showConfigMenu();
+        Input::waitForRelease();
+        Utils::clearScreen(menuTextColour());
+        drawFileList();
+        drawHighlightBar();
+        continue;
+      }
+
+      if (currentFileIndex < (uint16_t)(configOffset + headers)) {
+        // Folder root/back navigation. CONFIG occupies virtual row zero at SD root.
+        const uint8_t navIndex = currentFileIndex - configOffset;
         uint16_t exitedFolderIndex;
-        if (currentFileIndex == 0) {  // "[..]"
+        if (navIndex == 0) {  // "[..]"
           exitedFolderIndex = FolderPath::pop();      // up one level
-        } else {                      // "[/]"
+        } else {              // "[/]"
           exitedFolderIndex = FolderPath::indexAt(0); // get index to folder just left
-          FolderPath::resetToRoot();                  // to root/top-level 
+          FolderPath::resetToRoot();                  // to root/top-level
         }
-        SdCardSupport::syncRootToDepth();                       // current folder becomes root                   
-        totalFiles = scanFolder(false);                         // re-count
-        currentFileIndex = exitedFolderIndex + headerRows();    // highlight the folder we just left
-        startFileIndex = (currentFileIndex / SCREEN_TEXT_ROWS) * SCREEN_TEXT_ROWS; // skip over nav parts if needed
+        SdCardSupport::syncRootToDepth();
+        totalFiles = scanFolder(false);
+        currentFileIndex = exitedFolderIndex + specialRows();
+        startFileIndex = (currentFileIndex / SCREEN_TEXT_ROWS) * SCREEN_TEXT_ROWS;
       } else {
         // Regular File or Folder selection
-        const uint16_t selectedIndex = currentFileIndex - headers;
+        const uint16_t selectedIndex = currentFileIndex - configOffset - headers;
         FatFile* file = SdCardSupport::openFileByIndex(selectedIndex);
         if (file == nullptr) {
           totalFiles = rebuildFromRoot();  // Stale listing as card has changed!
@@ -111,21 +129,21 @@ FatFile* Menu::handleMenu() {
         }
         if (file->isDir()) {
           // Check if we are allowed to go deeper
-          if (FolderPath::canEnter()) { 
+          if (FolderPath::canEnter()) {
             FolderPath::push(selectedIndex);
             SdCardSupport::syncRootToDepth();
-            totalFiles = scanFolder(true);  // new subfolder
+            totalFiles = scanFolder(true);
           } else {
             file->close();
             Input::waitForRelease();
-            continue;     // DO NOTHING! Max depth reached!
+            continue;
           }
         } else {
-          return file;  // Selection confirmed. Handing execution off to game launcher.
+          return file;
         }
       }
       Input::waitForRelease();
-      Utils::clearScreen(MENU_TEXT_COLOUR); 
+      Utils::clearScreen(menuTextColour());
       drawFileList();
       drawHighlightBar();
       continue;
@@ -142,7 +160,7 @@ FatFile* Menu::handleMenu() {
         Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START + (oldRow << 5), 32, rowBaseColourCache[oldRow]);
       }
       if (newRow < SCREEN_TEXT_ROWS) {
-        Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START + (newRow << 5), 32, COL::CYAN_BLACK);
+        Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START + (newRow << 5), 32, menuHighlightColour());
       }
     }
     Utils::delay16(MAX_BUTTON_READ_MILLISECONDS);  // debounce keys!
@@ -163,18 +181,25 @@ void Menu::drawFileList() {
     workingArea[0] = (uint8_t)(commandAddr >> 8);
     workingArea[1] = (uint8_t)(commandAddr);
 
-     uint16_t actualFilesToSkip=0;
-    // Parent-directory rows "[..]" and "[/]" (first page only)
+     uint16_t actualFilesToSkip = 0;
+    // CONFIG is a virtual root-only row; folder navigation rows follow it.
     const uint8_t headers = headerRows();
+    const uint8_t configOffset = configRows();
     if (startFileIndex == 0) {
+        if (configOffset) {
+            rowBaseColourCache[row] = menuDirColour();
+            memcpy_P(textBuffer, CONFIG_LABEL, CONFIG_LABEL_SIZE);
+            Draw::textLine(textBuffer, workingArea, row);
+            ++row;
+        }
         for (uint8_t i = 0; i < headers; ++i) {
-            rowBaseColourCache[row] = COL::BRIGHT_BLACK_GREEN;
+            rowBaseColourCache[row] = menuDirColour();
             memcpy_P(textBuffer, HEADER_LABELS[i], HEADER_LABEL_SIZE);
             Draw::textLine(textBuffer, workingArea, row);
             ++row;
         }
     } else {
-      actualFilesToSkip = startFileIndex-headers;
+      actualFilesToSkip = startFileIndex - configOffset - headers;
     }
     
     FatFile& file = SdCardSupport::getFile();
@@ -184,7 +209,7 @@ void Menu::drawFileList() {
               actualFilesToSkip--;
             } else if (row < SCREEN_TEXT_ROWS) {
                 const bool isDirectory = file.isDir();
-                const uint8_t colour = isDirectory ? MENU_DIR_COLOUR : MENU_TEXT_COLOUR;
+                const uint8_t colour = isDirectory ? menuDirColour() : menuTextColour();
                 rowBaseColourCache[row] = colour;
 
                 uint8_t len = file.getDisplayName7(textBuffer, ZX_FILENAME_MAX_DISPLAY_LEN + 1);
@@ -203,7 +228,7 @@ void Menu::drawFileList() {
     // Clear leftover rows
     if (row < SCREEN_TEXT_ROWS) {
         const uint8_t remaining = SCREEN_TEXT_ROWS - row;
-        memset(&rowBaseColourCache[row], MENU_TEXT_COLOUR, remaining);
+        memset(&rowBaseColourCache[row], menuTextColour(), remaining);
         
         do {
             Draw::textLineAtRow(row, NULL);
@@ -231,7 +256,7 @@ void Menu::goPage(bool forward, uint8_t row, uint16_t total) {
 }
 
 Menu::Action Menu::processInput(uint16_t totalFiles) {
-  uint16_t virtualTotalFiles = totalFiles + headerRows(); // Skip the [..] / [/] rows added
+  uint16_t virtualTotalFiles = totalFiles + specialRows(); // Include virtual menu rows
   static Input::Command lastCommand = Input::Command::None;
   const Input::Command command = Input::read();
 
@@ -312,7 +337,7 @@ uint16_t Menu::rebuildFromRoot() {
   buttonHeld  = false;
   buttonDelay = MAX_REPEAT_KEY_DELAY;
   SdCardSupport::syncRootToDepth();
-  Utils::clearScreen(MENU_TEXT_COLOUR);
+  Utils::clearScreen(menuTextColour());
   return scanFolder(true);
 }
 
@@ -322,24 +347,266 @@ uint16_t Menu::scanFolder(bool reset) {
     startFileIndex = 0;
   }
   uint16_t totalFiles;
-  boolean clear=true;
   while ((totalFiles = SdCardSupport::countSnapshotFiles()) == 0) {
     if (SdCardSupport::isInserted()) {
-      if (FolderPath::inSubFolder()) break;   // empty sub - show "[..]" to get out!
-      if (clear) {
-        Utils::clearScreen(MENU_TEXT_COLOUR);
-        clear = false;
-      }
-      Draw::text_P(80, 90, F("NO FILES FOUND"));
-      Utils::delay16(20);
-    } else {
-      Utils::waitForSDCard_Blocking();
+      break;   // An empty folder is still navigable; root also has its CONFIG row.
     }
+    Utils::waitForSDCard_Blocking();
   }
   return totalFiles;
 }
 
+
+namespace {
+
+constexpr uint8_t CONFIG_ITEM_COUNT = 7;
+constexpr uint8_t CONFIG_ROW_Y = 40;
+constexpr uint8_t CONTROL_ITEM_COUNT = 8;
+constexpr uint8_t CONTROL_ROW_Y = 40;
+
+void drawConfigValue(uint8_t item, const Settings::DeviceSettings& values, uint8_t y) {
+  switch (item) {
+    case 0:
+      Draw::text_P(168, y, values.uiSounds ? F("ON") : F("OFF"));
+      break;
+    case 1:
+      Draw::text_P(168, y, F("Edit"));
+      break;
+    case 2:
+      switch (values.menuTheme) {
+      //  case Settings::THEME_BLUE:    Draw::text_P(168, y, F("Blue")); break;
+        case Settings::THEME_RED:     Draw::text_P(168, y, F("Red")); break;
+        case Settings::THEME_MAGENTA: Draw::text_P(168, y, F("Magenta")); break;
+        case Settings::THEME_GREEN:   Draw::text_P(168, y, F("Green")); break;
+        case Settings::THEME_CYAN:    Draw::text_P(168, y, F("Cyan")); break;
+        case Settings::THEME_YELLOW:  Draw::text_P(168, y, F("Yellow")); break;
+        case Settings::THEME_WHITE:   Draw::text_P(168, y, F("White")); break;
+        case Settings::THEME_OCEAN:   Draw::text_P(168, y, F("Ocean")); break;
+        case Settings::THEME_FOREST:  Draw::text_P(168, y, F("Forest")); break;
+        case Settings::THEME_AMBER:   Draw::text_P(168, y, F("Amber")); break;
+        case Settings::THEME_SUNSET:  Draw::text_P(168, y, F("Sunset")); break;
+        case Settings::THEME_MONO:    Draw::text_P(168, y, F("Mono")); break;
+        case Settings::THEME_INVERT:  Draw::text_P(168, y, F("Invert")); break;
+        case Settings::THEME_CLASSIC:
+        default:                      Draw::text_P(168, y, F("Classic")); break;
+      }
+      break;
+    case 3:
+      switch (values.slowMoDefault) {
+        case 1: Draw::text_P(168, y, F("Low")); break;
+        case 2: Draw::text_P(168, y, F("Medium")); break;
+        case 3: Draw::text_P(168, y, F("High")); break;
+        default: Draw::text_P(168, y, F("Off")); break;
+      }
+      break;
+    case 4: Draw::text_P(32, y, F("Defaults")); break;
+    case 5: Draw::text_P(32, y, F("Save")); break;
+    case 6: Draw::text_P(32, y, F("Cancel")); break;
+  }
+}
+
+void drawConfigMenu(uint8_t selected, const Settings::DeviceSettings& values) {
+  Utils::clearScreen(Settings::menuTextColour());
+  Draw::text_P(110, 16, F("CONFIG"));
+
+  for (uint8_t item = 0; item < CONFIG_ITEM_COUNT; ++item) {
+    const uint8_t y = CONFIG_ROW_Y + item * 16;
+    if (item == selected) {
+      Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START + ((y >> 3) << 5),
+                              32, Settings::menuHighlightColour());
+    }
+    switch (item) {
+      case 0: Draw::text_P(32, y, F("Clicks")); break;
+      case 1: Draw::text_P(32, y, F("Joystick")); break;
+      case 2: Draw::text_P(32, y, F("Theme")); break;
+      case 3: Draw::text_P(32, y, F("SlowMo")); break;
+      default: break;
+    }
+    drawConfigValue(item, values, y);
+  }
+
+}
+
+void changeConfigValue(uint8_t item, int8_t direction) {
+  Settings::DeviceSettings values = Settings::get();
+  switch (item) {
+    case 0:
+      values.uiSounds = !values.uiSounds;
+      break;
+    case 2:
+      values.menuTheme = (uint8_t)((values.menuTheme + Settings::THEME_COUNT + direction) % Settings::THEME_COUNT);
+      break;
+    case 3:
+      values.slowMoDefault = (uint8_t)((values.slowMoDefault + 4 + direction) % 4);
+      break;
+    default:
+      break;
+  }
+  Settings::set(values);
+}
+
+void drawControlInputName(uint8_t input, uint8_t y) {
+  switch (input) {
+    case Settings::PHYSICAL_RIGHT: Draw::text_P(168, y, F("Right")); break;
+    case Settings::PHYSICAL_LEFT:  Draw::text_P(168, y, F("Left")); break;
+    case Settings::PHYSICAL_DOWN:  Draw::text_P(168, y, F("Down")); break;
+    case Settings::PHYSICAL_UP:    Draw::text_P(168, y, F("Up")); break;
+    case Settings::PHYSICAL_FIRE1: Draw::text_P(168, y, F("Fire1")); break;
+    case Settings::PHYSICAL_FIRE2: Draw::text_P(168, y, F("Fire2")); break;
+  }
+}
+
+void drawControlsMenu(uint8_t selected, uint8_t physicalInput) {
+  Utils::clearScreen(Settings::menuTextColour());
+  Draw::text_P(100, 16, F("MAPPING"));
+
+  for (uint8_t item = 0; item < CONTROL_ITEM_COUNT; ++item) {
+    const uint8_t y = CONTROL_ROW_Y + item * 16;
+    if (item == selected) {
+      Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START + ((y >> 3) << 5),
+                              32, Settings::menuHighlightColour());
+    }
+
+    if (item == 0) {
+      Draw::text_P(32, y, F("Input"));
+      drawControlInputName(physicalInput, y);
+    } else if (item <= 6) {
+      const uint8_t outputIndex = item - 1;
+      switch (outputIndex) {
+        case 0: Draw::text_P(32, y, F("Right")); break;
+        case 1: Draw::text_P(32, y, F("Left")); break;
+        case 2: Draw::text_P(32, y, F("Down")); break;
+        case 3: Draw::text_P(32, y, F("Up")); break;
+        case 4: Draw::text_P(32, y, F("Fire1")); break;
+        case 5: Draw::text_P(32, y, F("Fire2")); break;
+      }
+      const uint8_t outputBit = (uint8_t)(1U << outputIndex);
+      const bool enabled = (Settings::getJoystickMapping(physicalInput) & outputBit) != 0;
+      Draw::text_P(184, y, enabled ? F("[X]") : F("[ ]"));
+    } else {
+      Draw::text_P(32, y, F("Back"));
+    }
+  }
+}
+
+void toggleControlOutput(uint8_t selected, uint8_t physicalInput) {
+  if (selected < 1 || selected > 6) return;
+  const uint8_t outputBit = (uint8_t)(1U << (selected - 1));
+  const uint8_t currentMask = Settings::getJoystickMapping(physicalInput);
+  Settings::setJoystickMapping(physicalInput, currentMask ^ outputBit);
+}
+
+void showControlsMenu() {
+  uint8_t selected = 0;
+  uint8_t physicalInput = Settings::PHYSICAL_FIRE2;
+  Input::waitForRelease();
+  drawControlsMenu(selected, physicalInput);
+
+  Input::Command lastCommand = Input::Command::None;
+  uint32_t lastActionTime = 0;
+
+  while (true) {
+    const Input::Command command = Input::read();
+    if (command == Input::Command::None) {
+      lastCommand = Input::Command::None;
+    } else {
+      const uint32_t now = millis();
+      const bool changed = command != lastCommand;
+      const bool repeat = command != Input::Command::Confirm &&
+                          (uint32_t)(now - lastActionTime) >= 220;
+      if (changed || repeat) {
+        lastCommand = command;
+        lastActionTime = now;
+        Utils::playClick();
+
+        if (command == Input::Command::Back) {
+          selected = (selected == 0) ? CONTROL_ITEM_COUNT - 1 : selected - 1;
+        } else if (command == Input::Command::Advance) {
+          selected = (selected + 1) % CONTROL_ITEM_COUNT;
+        } else if (command == Input::Command::PageUp ||
+                   command == Input::Command::PageDown) {
+          const int8_t direction = (command == Input::Command::PageUp) ? 1 : -1;
+          if (selected == 0) {
+            physicalInput = (uint8_t)((physicalInput +
+                Settings::PHYSICAL_INPUT_COUNT + direction) % Settings::PHYSICAL_INPUT_COUNT);
+          } else {
+            toggleControlOutput(selected, physicalInput);
+          }
+        } else if (command == Input::Command::Confirm) {
+          if (selected == 0) {
+            physicalInput = (uint8_t)((physicalInput + 1) % Settings::PHYSICAL_INPUT_COUNT);
+          } else if (selected == 7) {
+            Input::waitForRelease();
+            return;
+          } else {
+            toggleControlOutput(selected, physicalInput);
+          }
+        }
+        drawControlsMenu(selected, physicalInput);
+      }
+    }
+    Utils::delay16(20);
+  }
+}
+
+}  // namespace
+
+void Menu::showConfigMenu() {
+  const Settings::DeviceSettings original = Settings::get();
+  uint8_t selected = 0;
+  Input::waitForRelease();
+  drawConfigMenu(selected, Settings::get());
+
+  Input::Command lastCommand = Input::Command::None;
+  uint32_t lastActionTime = 0;
+
+  while (true) {
+    const Input::Command command = Input::read();
+    if (command == Input::Command::None) {
+      lastCommand = Input::Command::None;
+    } else {
+      const uint32_t now = millis();
+      const bool changed = command != lastCommand;
+      const bool repeat = command != Input::Command::Confirm &&
+                          (uint32_t)(now - lastActionTime) >= 220;
+      if (changed || repeat) {
+        lastCommand = command;
+        lastActionTime = now;
+        Utils::playClick();
+
+        if (command == Input::Command::Back) {
+          selected = (selected == 0) ? CONFIG_ITEM_COUNT - 1 : selected - 1;
+        } else if (command == Input::Command::Advance) {
+          selected = (selected + 1) % CONFIG_ITEM_COUNT;
+        } else if (command == Input::Command::PageUp ||
+                   command == Input::Command::PageDown) {
+          if (selected == 1) {
+            showControlsMenu();
+          } else {
+            changeConfigValue(selected, command == Input::Command::PageUp ? 1 : -1);
+          }
+        } else if (command == Input::Command::Confirm && selected == 1) {
+          showControlsMenu();
+        } else if (command == Input::Command::Confirm && selected == 4) {
+          Settings::resetDefaults();
+          selected = 0;
+        } else if (command == Input::Command::Confirm && selected == 5) {
+          Settings::save();
+          return;
+        } else if (command == Input::Command::Confirm && selected == 6) {
+          Settings::set(original);
+          return;
+        } else if (command == Input::Command::Confirm && selected < 4) {
+          changeConfigValue(selected, 1);
+        }
+        drawConfigMenu(selected, Settings::get());
+      }
+    }
+    Utils::delay16(20);
+  }
+}
+
 void Menu::drawHighlightBar() {
     uint16_t rowOffset = (currentFileIndex - startFileIndex) << 5; 
-    Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START + rowOffset, 32, COL::CYAN_BLACK);
+    Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START + rowOffset, 32, menuHighlightColour());
 };

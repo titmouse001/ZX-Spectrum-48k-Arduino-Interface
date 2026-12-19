@@ -33,6 +33,7 @@ private:
   static Action processInput(uint16_t totalFiles);
   static void drawHighlightBar();
   static void  goPage(bool forward, uint8_t row, uint16_t total);
+  static void showConfigMenu();
 
   };
 

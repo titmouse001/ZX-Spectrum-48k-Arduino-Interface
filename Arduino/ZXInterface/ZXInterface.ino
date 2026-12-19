@@ -38,12 +38,9 @@
 
 // -mcall-prologues
 
-// last:
-//Sketch uses 27974 bytes (91%) of program storage space. Maximum is 30720 bytes.
-//Global variables use 1388 bytes (67%) of dynamic memory, leaving 660 bytes for local variables. Maximum is 2048 bytes.
-//  generic input
-//Sketch uses 27886 bytes (90%) of program storage space. Maximum is 30720 bytes.
-//Global variables use 1388 bytes (67%) of dynamic memory, leaving 660 bytes for local variables. Maximum is 2048 bytes.
+// After adding save settings to EEPROM:
+//Sketch uses 30400 bytes (98%) of program storage space. Maximum is 30720 bytes.
+//Global variables use 1432 bytes (69%) of dynamic memory, leaving 616 bytes for local variables. Maximum is 2048 bytes.
 
 #include <Arduino.h>
 #include "Utils.h"
@@ -58,12 +55,14 @@
 #include "AySna.h"
 #include "pin.h"
 #include "Input.h"
+#include "Settings.h"
 
 // AY tune prompt is shown after selecting a multi-song .AY file.
 int16_t selectAyTune_Blocking(uint16_t songCount, uint16_t defaultSong);
 void handleAyStream(FatFile* pFile, int16_t songNumber);
 
 void setup() {
+  Settings::load();
   // *************************************************************************************
   // NOTE: To free up a pin, I removed the Arduino line used to reset the Z80 (/RESET). 
   // Because of this, the Z80 and the Arduino can now go out of sync at start-up.
@@ -158,7 +157,11 @@ void loop() {
       Utils::loadBmpToScreen(*pFile);
       Input::waitForAnyKey();
       Input::waitForRelease();
-    }
+    }// else if (strcasecmp(extension, "qoi") == 0) {
+    //  Utils::loadQoiToScreen(*pFile);
+   //   Input::waitForAnyKey();
+   //   Input::waitForRelease();
+   // }
     else { //} if (strcasecmp(extension, "txt") == 0) {
       handleTxtFile(pFile);
     }
@@ -199,7 +202,7 @@ int16_t selectAyTune_Blocking(uint16_t songCount, uint16_t defaultSong) {
   }
 
   Utils::clearScreen(COL::BLACK_WHITE);
-  Draw::text_P(TITLE_X, TITLE_Y, F("SELECT TUNE:"));
+  Draw::text_P(TITLE_X, TITLE_Y, F("TUNES"));
   Draw::text(TITLE_X + (13*8), TITLE_Y, countText);
   Draw::text_P(INFO_X, INFO_Y, F("Q/A & ENTER=Play"));
   //Draw::text_P(32, EXIT_INFO_Y, F("(NOTE:Interface button exits player)"));
@@ -267,7 +270,7 @@ void handleAyStream(FatFile* pFile, int16_t songNumber) {
     BufferManager::freeToMark(mark);
     Z80Bus::setStackCommand(0xFFFF);
     Utils::clearScreen(COL::BLACK_WHITE);
-    Draw::text_P(0, 0, F("AY load error"));
+    Draw::text_P(0, 0, F("AY ERROR"));
     Input::waitForAnyKey();
   }
   AySna::stop();

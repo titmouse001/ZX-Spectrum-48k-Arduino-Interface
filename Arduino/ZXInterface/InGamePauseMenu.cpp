@@ -12,16 +12,17 @@
 #include "z80bus.h"
 #include "PacketTypes.h"
 #include "Input.h"
+#include "Settings.h"
 
 
 constexpr uint16_t PM_INITIAL_DELAY = 380;
 constexpr uint16_t PM_REPEAT_RATE = 120;
 constexpr uint8_t PAUSE_XPOS = 80;
 constexpr uint8_t PAUSE_YPOS_START = 48;
-constexpr uint8_t HIGHLIGHT_OFFSET = PAUSE_YPOS_START / 8; 
+constexpr uint8_t HIGHLIGHT_OFFSET = PAUSE_YPOS_START / 16; 
 
 constexpr uint8_t getY(int8_t line) { 
-    return PAUSE_YPOS_START + (line * 8); 
+    return PAUSE_YPOS_START + (line * 16); 
 }
 
 #ifndef FPSTR
@@ -35,7 +36,7 @@ static uint8_t slowMoLevel = 0;  // 0=Off, 1=Low , 2=Med , 3=High
 
 void InGamePauseMenu::InGameMenuLoop_Blocking(uint8_t borderColour, const char* gameName) {
 
-  constexpr uint8_t INPUT_UP_MASK = 0b00001000;
+  slowMoLevel = Settings::get().slowMoDefault;
   Utils::readJoystick();  // flush junk (Z80 rd/wr port 0x1f shared)
 
   uint8_t frameCounter = 0; // Tracks frames for staggering
@@ -64,14 +65,10 @@ void InGamePauseMenu::InGameMenuLoop_Blocking(uint8_t borderColour, const char* 
       digitalWriteFast(Pin::Z80_BUSREQ, HIGH);
     }
 
-    uint8_t buttonData = Utils::readJoystick();
-    if (buttonData & INPUT_FIRE2) {
-      buttonData |= INPUT_UP_MASK;  // up  (BITS: XsfFUDLR)
-    }
+    const uint8_t buttonData = Utils::readJoystick();
 
-    // Joystick support: 'PORTD' register is updated with direction data.
-    // (PCB INFO: Kempston joystick outputs to the data bus only when IORQ,RD and A7 are all LOW)
-    PORTD = buttonData & INPUT_MASK;
+    // Map all physical DB9 inputs through the user-defined Kempston output map.
+    PORTD = Settings::mapJoystickOutput(buttonData);
     
     if (buttonData & INPUT_SELECT) {
       digitalWriteFast(Pin::Z80_BUSREQ, HIGH); 
@@ -106,13 +103,13 @@ uint8_t InGamePauseMenu::getSelectedMenuOption_Blocking(uint8_t& selectedIndex) 
 
         if (currentCommand == Input::Command::Advance && selectedIndex < EXIT) {
           Utils::playClick();
-          Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START + ((selectedIndex + HIGHLIGHT_OFFSET) * 32),
-                                  32, COL::BRIGHT_BLACK_WHITE);
+          Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START + ((selectedIndex + HIGHLIGHT_OFFSET) * 64),
+                                  32, Settings::menuTextColour());
           selectedIndex++;
         } else if (currentCommand == Input::Command::Back && selectedIndex > RESUME) {
           Utils::playClick();
-          Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START + ((selectedIndex + HIGHLIGHT_OFFSET) * 32),
-                                  32, COL::BRIGHT_BLACK_WHITE);
+          Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START + ((selectedIndex + HIGHLIGHT_OFFSET) * 64),
+                                  32, Settings::menuTextColour());
           selectedIndex--;
         } else if (currentCommand == Input::Command::Confirm) {
           Utils::playClick();
@@ -120,7 +117,7 @@ uint8_t InGamePauseMenu::getSelectedMenuOption_Blocking(uint8_t& selectedIndex) 
         }
       }
     }
-    Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START + ((selectedIndex + HIGHLIGHT_OFFSET) * 32), 32, COL::CYAN_BLACK);
+    Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START + ((selectedIndex + HIGHLIGHT_OFFSET) * 64), 32, Settings::menuHighlightColour());
     Utils::delay16(20);
   }
 }
@@ -196,13 +193,13 @@ bool InGamePauseMenu::process(uint8_t borderColour, const char* gameName) {
 
   uint8_t result;
   do {
-    Utils::clearScreen(COL::BRIGHT_BLACK_WHITE);
-    Draw::text_P(PAUSE_XPOS, getY(-2), F("PAUSE MENU"));
+    Utils::clearScreen(Settings::menuTextColour());
+    Draw::text_P(PAUSE_XPOS, getY(-2), F("PAUSE"));
     Draw::text_P(PAUSE_XPOS, getY(RESUME), F("Resume"));
     Draw::text_P(PAUSE_XPOS, getY(SAVE_SNA), F("Save"));
     Draw::text_P(PAUSE_XPOS, getY(POKE), F("Poke"));
     Draw::text_P(PAUSE_XPOS, getY(SCREENSHOT), F("Screenshot"));
-    Draw::text_P(PAUSE_XPOS, getY(MEM_VIEW), F("Mem View"));
+    Draw::text_P(PAUSE_XPOS, getY(MEM_VIEW), F("Memory"));
 
     // Draw visually clean SlowMo words instead of numbers
     Draw::text_P(PAUSE_XPOS, getY(MEM_SLOWMO), F("SlowMo"));
@@ -211,7 +208,7 @@ bool InGamePauseMenu::process(uint8_t borderColour, const char* gameName) {
 
     result = getSelectedMenuOption_Blocking(selectedIndex);
 
-    Utils::clearScreen(COL::BRIGHT_BLACK_WHITE);
+    Utils::clearScreen(Settings::menuTextColour());
     Input::waitForRelease();
     switch (result) {
       case SAVE_SNA:
@@ -236,7 +233,6 @@ bool InGamePauseMenu::process(uint8_t borderColour, const char* gameName) {
         }
         break;
       case EXIT:
-        //Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START, ZX_SCREEN_ATTR_SIZE, COL::BLACK_BLACK);
         Utils::clearScreen(COL::BLACK_BLACK);
         BufferManager::freeToMark(z80Registers->AllocMark);
         return true;  // Exit game back to launcher
@@ -255,7 +251,7 @@ bool InGamePauseMenu::process(uint8_t borderColour, const char* gameName) {
   Utils::delay16(1);               
   // About to restore the stock ROM and continue game
   // We need to put something useful on the output pins for joystick port 0x1F.
-  PORTD = Utils::readJoystick() & INPUT_MASK; 
+  PORTD = Settings::mapJoystickOutput(Utils::readJoystick());
   // Stock rom escapes the idle loop via its NOPs
   Z80Bus::setStockRom();  
   // let the stock rom catch up
@@ -270,9 +266,9 @@ void InGamePauseMenu::handlePokeMenu() {
   Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START + 0, 10, COL::BRIGHT_GREEN_BLACK );
   Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START + 10, 12, COL::BRIGHT_CYAN_BLACK);
   Z80Bus::sendFillCommand(ZX_SCREEN_ATTR_ADDRESS_START + 22, 10, COL::BRIGHT_YELLOW_BLACK);
-  Draw::text_P(8,0 ,    F("Enter=APPLY"));
-  Draw::text_P(11*8, 0, F("Sym Shft=DEL"));
-  Draw::text_P(23*8, 0, F("Space=ABORT"));
+  Draw::text_P(8,0 ,    F("ENT=OK"));
+  Draw::text_P(11*8, 0, F("SYM=DEL"));
+  Draw::text_P(23*8, 0, F("SPC=BACK"));
   Draw::text_P(128 - ((21*6)/2), 40, F("Enter address & value"));
   Draw::text_P(0, 48, F("e.g. JetPac: Infinite Lives, Poke: 25014,0"));
   Draw::text_P(128, 192 / 2, F(","));

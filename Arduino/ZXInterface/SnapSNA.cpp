@@ -44,11 +44,11 @@ bool readTrailer128K(FatFile* pFile, uint32_t fileSize, Z80Registers* regs,
   if (fileSize != expectedSize) return false;
 
   if (trailer[3] != 0) {  // TR-DOS ROM paged
-    reason = F("TR-DOS ROM not supported");
+    reason = F("TR-DOS N/A");
     return false;
   }
   if (!Z80Bus::has128KBanking()) {
-    reason = F("Requires 128K Spectrum");
+    reason = F("128K ONLY");
     return false;
   }
 
