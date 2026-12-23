@@ -185,7 +185,7 @@ uint8_t mapJoystickOutput(uint8_t rawInput) {
 uint8_t menuTextColour() {
   switch (current.menuTheme) {
     //case THEME_BLUE:    return COL::Attr(COL::BLACK, COL::BLUE, true);
-    case THEME_RED:     return COL::Attr(COL::BLACK, COL::RED, true);
+    case THEME_GRAY:     return COL::Attr(COL::BLACK, COL::WHITE, true);
     case THEME_MAGENTA: return COL::Attr(COL::BLACK, COL::MAGENTA, true);
     case THEME_GREEN:   return COL::Attr(COL::BLACK, COL::GREEN, true);
     case THEME_CYAN:    return COL::Attr(COL::BLACK, COL::CYAN, true);
@@ -205,7 +205,7 @@ uint8_t menuTextColour() {
 uint8_t menuDirectoryColour() {
   switch (current.menuTheme) {
    // case THEME_BLUE:    return COL::Attr(COL::BLACK, COL::CYAN, true);
-    case THEME_RED:     return COL::Attr(COL::BLACK, COL::YELLOW, true);
+    case THEME_GRAY:     return COL::Attr(COL::BLACK, COL::YELLOW, false);
     case THEME_MAGENTA: return COL::Attr(COL::BLACK, COL::CYAN, true);
     case THEME_GREEN:   return COL::Attr(COL::BLACK, COL::YELLOW, true);
     case THEME_CYAN:    return COL::Attr(COL::BLACK, COL::WHITE, true);
@@ -225,7 +225,7 @@ uint8_t menuDirectoryColour() {
 uint8_t menuHighlightColour() {
   switch (current.menuTheme) {
    // case THEME_BLUE:    return COL::Attr(COL::BLUE, COL::WHITE, true);
-    case THEME_RED:     return COL::Attr(COL::RED, COL::WHITE, true);
+    case THEME_GRAY:     return COL::Attr(COL::WHITE, COL::BLACK, false);
     case THEME_MAGENTA: return COL::Attr(COL::MAGENTA, COL::WHITE, true);
     case THEME_GREEN:   return COL::Attr(COL::GREEN, COL::BLACK, true);
     case THEME_CYAN:    return COL::Attr(COL::CYAN, COL::BLACK, true);

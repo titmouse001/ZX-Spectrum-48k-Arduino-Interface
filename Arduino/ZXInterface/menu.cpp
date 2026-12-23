@@ -375,7 +375,7 @@ void drawConfigValue(uint8_t item, const Settings::DeviceSettings& values, uint8
     case 2:
       switch (values.menuTheme) {
       //  case Settings::THEME_BLUE:    Draw::text_P(168, y, F("Blue")); break;
-        case Settings::THEME_RED:     Draw::text_P(168, y, F("Red")); break;
+        case Settings::THEME_GRAY:     Draw::text_P(168, y, F("Gray")); break;
         case Settings::THEME_MAGENTA: Draw::text_P(168, y, F("Magenta")); break;
         case Settings::THEME_GREEN:   Draw::text_P(168, y, F("Green")); break;
         case Settings::THEME_CYAN:    Draw::text_P(168, y, F("Cyan")); break;

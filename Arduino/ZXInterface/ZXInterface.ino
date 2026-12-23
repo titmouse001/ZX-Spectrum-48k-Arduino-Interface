@@ -93,7 +93,25 @@ void setup() {
   // We have now completed the setup on all our Arduino pins and kept the Arduino in sync.
   // ----------------------------------------------------------------------------------------
 
+  // ----------------------------------------------------------------------------------------
+  // Interface ROM startup sends 3 HALTs; the first HALT is dealt with above.
+  // The next 2 HALTs come with Z80 I/O OUT: 1st 'O' and 2nd 'K'.
+  delayMicroseconds(12); // Wait for the above pulse to clear.
+  // Is the RAM test switch on? Check for "OK"; block if not found.
+  // Note: If "OK" is missing, then the TEST switch redirected the ROM to location 0x2000,
+  //       which bypasses the normal interface startup.
+  byte b1 = Z80Bus::get_IO_Byte();
+  byte b2 = Z80Bus::get_IO_Byte();
+  if (b1 != 'O' || b2 != 'K') {
+      // Note: We must block the Arduino from talking to the Spectrum Interface,
+      //       otherwise it will mess around with the test's 50Hz IM2.
+      while (true) { } // Stop here - looks like the RAM test switch is turned ON.
+  }
+  // ----------------------------------------------------------------------------------------
+
+
   // Use stock ROM or 0x2000 activation when select button or fire held at power up
+  // note: readJoystick reads the PCB button as INPUT_SELECT
   if (Utils::readJoystick() & (INPUT_FIRE2 | INPUT_SELECT)) {
     uint32_t startTime = millis();
     bool testRam = false;
@@ -105,6 +123,11 @@ void setup() {
     }
 
     if (testRam) {
+      // The diagnostic tests the full 48K of Spectrum RAM (0x4000–0xFFFF) using write/read 
+      // patterns. Code runs from ROM and working data is held in Z80 registers. 
+      // The stack is forced into ROM space, while the IM2 interrupt handler uses 'EI' and 'HALT'
+      // in a loop, jumping back into the display routine rather than returning, effectively
+      // discarding each interrupt stack frame. Faults are reported through the screen border/audio.
       uint8_t ResetJmpAddr[2] = {0x20, 0x0};  
       Z80Bus::sendBytes8(ResetJmpAddr, sizeof(ResetJmpAddr));  
       delayMicroseconds(12);  // fudge wait this for now - give PC time to end up at 0x2000

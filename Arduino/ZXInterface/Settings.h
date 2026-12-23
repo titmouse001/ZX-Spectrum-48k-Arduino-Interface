@@ -30,7 +30,7 @@ enum JoystickOutput : uint8_t {
 enum MenuTheme : uint8_t {
   THEME_CLASSIC = 0,
 //THEME_BLUE,
-  THEME_RED,
+  THEME_GRAY,
   THEME_MAGENTA,
   THEME_GREEN,
   THEME_CYAN,
