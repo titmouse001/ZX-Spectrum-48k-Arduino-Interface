@@ -1,6 +1,10 @@
-# ZX Spectrum 48k Game Cartridge Interface using an Arduino
-
-<img align="right" src="/Documents/Pictures0.22/Cartv2.2.png" width="50%">
+# ZX Spectrum 48K MicroSD Game Loader Interface with AY Sound
+<div style="float:left;margin:0 10px 10px 0" markdown="1">
+<img src="/Documents/Pictures0.32/20261212_131741.png" width="24%" >
+<img src="/Documents/Pictures0.32/20261212_131950.png" width="24%" >
+<img src="/Documents/Pictures0.32/20261212_131850.png" width="24%" >
+<img src="/Documents/Pictures0.32/20261212_131931.png" width="24%">
+<div>
 
 This is an Arduino-based ZX Spectrum 48K game loader interface. It loads the following from a microSD card (FAT or FAT32) with long file name support:
 - **SNA** - Load & Save 48K Snapshots
@@ -93,6 +97,10 @@ Currently it supports:
 - **Exit** - Return to the main menu
 
 <img src="/Documents/Pictures0.22/IngamePausedMenu.png" width="35%" alt="In-Game Pause Menu">
+
+#### Ver 0.22 of the Hardware Design (before AY was added)
+<img src="/Documents/Pictures0.22/Cartv2.2.png" width="35%">
+
 
 #### Ver 0.21 - with 90° cartridge design
 <div style="float:left;margin:0 10px 10px 0" markdown="1">
