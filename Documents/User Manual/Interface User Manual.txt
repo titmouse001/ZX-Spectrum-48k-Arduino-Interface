@@ -1,0 +1,112 @@
+ZX Spectrum 48K/128K Micro-SD Game Loader + AY-3 Sound + RAM Diag - User Manual
+===============================================================================
+
+Storage & SD card
+- Format: FAT/FAT32 formatted micro-SD, long filename support.
+- Supported Files: .SNA (48K & 128K), .Z80 (v1/v2/v3, 48K & 128K), .SCR, .TXT,
+  .BMP (1-bit mono 256x192), and .AY / .PSG music files.
+- Saving: 48K .SNA only.
+- Compatibility Note: Some ultra-cheap micro-SD cards omit legacy SPI support -
+  use an older or standard card if detection fails.
+- No Card Detected: No SD card inserted: displays 'NO SD CARD' with a version
+  number in the bottom right corner and model on the left.
+
+Basic Operation
+Power off the Spectrum, insert the SD card, and plug the interface into the
+expansion port. Power on. The game menu loads automatically.
+
+Navigate: Q/A keys or Kempston joystick / Mega Drive controller
+(Mega Drive Fire 2 = jump). To start selected file press Enter or Fire.
+
+In-Game Pause Menu (During gameplay press the PCB button)
+- Resume         - Return to game
+- Save           - Snapshot current position to SD card (saves only supports 48k.SNA)
+                   Game saves are placed in a folder named after the game.
+- Slow Mo        - Reduce game speed (has 3 speed settings)
+- Poke           - Apply cheat codes
+- Screenshot     - Save screen to SD card (into "shots" folder)
+- Memory Viewer  - Inspect memory
+- Exit           - Return to main menu
+
+CPU 5V status shown in the bottom right corner; Safe Operating Tolerance:
+5V +/-5% [4.75V to 5.25V]
+
+Stock ROM Boot: (at power on)
+Hold either the PCB button or Fire 2 for 1-2 seconds to bypass the menu.
+
+Audio
+- Built-in AY-3-8910 / Yamaha YM2149 sound chip with 3.5mm audio jack mixing
+  AY channels and beeper audio for speakers/headphones.
+  TAKE CARE: Do not force the jack or pull on the earphone cable. Rough handling
+  puts mechanical stress on the jack and can cause it to fail.
+- .PSG playback shows a VU-meter screen; .AY files run their own player code.
+  (Tip: .AY files are widely available online and can be converted to .PSG using
+  tools like Ay_Emul.)
+- 128K Harmony: works alongside a 128K Spectrum's internal AY, or takes over if
+  the onboard AY chip is faulty.
+- Some 48K/128K titles need AY patches when played on a stock 48K machine
+  (search online for "48K_AY_games list").
+
+RAM Diagnostics (48K models)
+How to enter: Set the PCB switch to TEST mode and hold the PCB button for
+5 seconds while powering on. (The test will begin immediately, so continue
+holding the button for the full 5 seconds. Technically, the test still runs if
+you just hold the PCB button down for 5 seconds)
+- If RAM passes: Border flashes green and a confirmation sound plays.
+- If RAM fails: 8 horizontal colour border bars and failure sound:
+  - 8 border bars (top=D7 down to bottom=D0):
+    - RED bar   = faulty bit
+    - GREEN bar = good bit
+  - Bottom-of-screen flash (flash count = test no)
+    - Flashes N times = failed test phase number (1-15)
+    - Flash colour shows which region/component failed:
+      - YELLOW  = Lower RAM data failure ($4000-$7FFF)
+      - WHITE   = Upper RAM data failure ($8000-$FFFF)
+      - BLUE    = Lower address mux/decoder fault (IC3/4 or IC23-IC26)
+      - MAGENTA = Upper address mux/decoder fault
+
+Test Phase Lookup Table: All tests cover the 48K RAM range $4000-$FFFF.
+
++-------+-----------------------------------------------------+----------------+
+|Flashes| Test Details                                        | Region checked |
++-------+-----------------------------------------------------+----------------+
+|     1 | Write $00 (ascending)                               | Full 48K       |
+|     2 | Verify $00, write $FF (ascending)                   | Full 48K       |
+|     3 | Verify $FF, write $55 (descending)                  | Full 48K       |
+|     4 | Verify $55, write $AA (ascending)                   | Full 48K       |
+|     5 | Verify AA, write low address byte L (descending)    | Full 48K       |
+|     6 | Verify L, write high address byte H (ascending)     | Full 48K       |
+|     7 | Verify H (descending)                               | Full 48K       |
+|     8 | Checkerboard - even=$55, odd=$AA (ascending)        | Full 48K       |
+|     9 | Inverse checkerboard - even=$AA, odd=$55 (ascending)| Full 48K       |
+|    10 | Walking 1s data bus (ascending)                     | Full 48K       |
+|    11 | Walking 0s data bus (ascending)                     | Full 48K       |
+|    12 | DRAM refresh retention decay                        | Full 48K       |
+|    13 | Address walking A0-A7 (lower MUX IC3/4)             | Full 48K       |
+|    14 | Address walking A8-A15 (upper MUX IC3/4)            | Full 48K       |
+|    15 | 16K block / boundary test (IC23-IC26)               | Boundary check |
+|       | bars all red, 15 flash, colour blue or magenta      | Boundary check |
++-------+-----------------------------------------------------+----------------+
+
+RAM FAULT LOOKUP (red bar = bad data line + bottom flash colour)
+
++------------+---------------------------+-----------------------------+
+| Data bit   | Lower RAM (16K contended) | Upper RAM (32K uncontended) |
++------------+---------------------------+-----------------------------+
+| D7 (top)   | IC13                      | IC22                        |
+| D6         | IC12                      | IC21                        |
+| D5         | IC11                      | IC20                        |
+| D4         | IC10                      | IC19                        |
+| D3         | IC9                       | IC18                        |
+| D2         | IC8                       | IC17                        |
+| D1         | IC7                       | IC16                        |
+| D0 (bottom)| IC6                       | IC15                        |
++------------+---------------------------+-----------------------------+
+
+Example: Test 3 fails with 3 white flashes (indicating faulty Upper RAM), and
+border bars D7 and D0 are RED -> Faulty chips are IC22 (Upper D7) and IC15
+(Upper D0).
+
+---
+
+[VERSION:0.32 - Tested on a 48K Speccy, +2B, and Harlequin 128]
